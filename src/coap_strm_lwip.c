@@ -407,23 +407,24 @@ coap_socket_write(coap_socket_t *sock, const uint8_t *data, size_t data_len) {
 ssize_t
 coap_socket_read(coap_socket_t *sock, uint8_t *data, size_t data_len) {
   if (sock->p) {
-    if (data_len < sock->p->len) {
-      uint8_t *ptr = (uint8_t *)sock->p->payload;
+    /*
+     * sock->p can be a chain of pbufs. For example, when a retransmission
+     * fills a hole in the receive sequence, LwIP delivers it together with
+     * all the out-of-order segments queued behind it in a single callback.
+     * So read across the whole chain (tot_len), not just the first pbuf.
+     */
+    u16_t len = data_len < sock->p->tot_len ? (u16_t)data_len :
+                sock->p->tot_len;
 
-      /* Handle partial read of data request */
-      memcpy(data, sock->p->payload, data_len);
-      sock->p->payload = &ptr[data_len];
-      sock->p->len -= data_len;
-      tcp_recved(sock->tcp_pcb, data_len);
-      return data_len;
-    } else {
-      data_len = sock->p->len;
-      memcpy(data, sock->p->payload, sock->p->len);
+    pbuf_copy_partial(sock->p, data, len, 0);
+    /* Free fully consumed pbufs, trim a partially consumed one */
+    sock->p = pbuf_free_header(sock->p, len);
+    if (sock->p && sock->p->tot_len == 0) {
       pbuf_free(sock->p);
       sock->p = NULL;
-      tcp_recved(sock->tcp_pcb, data_len);
-      return data_len;
     }
+    tcp_recved(sock->tcp_pcb, len);
+    return len;
   }
   return 0;
 }
