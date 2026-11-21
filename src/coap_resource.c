@@ -1462,10 +1462,7 @@ coap_notify_observers(coap_context_t *context, coap_resource_t *r,
         }
 #endif /* COAP_Q_BLOCK_SUPPORT */
       }
-      if (response->code == COAP_EMPTY_CODE &&
-          (response->type == COAP_MESSAGE_NON ||
-           response->type == COAP_MESSAGE_CON) &&
-          response->actual_token.length != 0) {
+      if (response->code == COAP_EMPTY_CODE) {
         /*
          * If a resource has been updated, triggering the sending of an
          * observer response and the request handler does not set a response
