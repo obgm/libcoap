@@ -2525,6 +2525,7 @@ coap_dtls_receive(coap_session_t *session, const uint8_t *data, size_t data_len)
         if (session->type == COAP_SESSION_TYPE_CLIENT &&
             session->proto == COAP_PROTO_DTLS) {
           if (wolfSSL_dtls_cid_is_enabled(ssl)) {
+            coap_log_info("** %s: CID was negotiated\n", coap_session_str(session));
             session->negotiated_cid = 1;
           } else {
             coap_log_info("** %s: CID was not negotiated\n", coap_session_str(session));
