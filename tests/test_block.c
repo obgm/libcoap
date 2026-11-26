@@ -691,6 +691,108 @@ t_block_block1_szx_gap(void) {
   CU_ASSERT(len == 0);
 }
 
+/*
+ * A block of one Block1 transfer must not be added to the body of another
+ * transfer.  The two requests here differ only in their Uri-Path.
+ */
+static void
+t_block_block1_other_request(void) {
+  static const uint8_t token_a[] = { 0x61 };
+  static const uint8_t token_b[] = { 0x62 };
+  coap_context_t *sctx;
+  coap_session_t *ssession;
+  coap_resource_t *res_a;
+  coap_resource_t *res_b;
+  coap_address_t addr;
+  coap_lg_srcv_t *free_lg_srcv;
+  coap_pdu_t *request;
+  coap_pdu_t *response;
+  const uint8_t *data;
+  uint8_t payload[16];
+  uint8_t buf[4];
+  size_t length;
+  size_t offset;
+  size_t total;
+  int added_block;
+
+  coap_address_init(&addr);
+  addr.size = sizeof(struct sockaddr_in6);
+  addr.addr.sin6.sin6_family = AF_INET6;
+  addr.addr.sin6.sin6_addr = in6addr_loopback;
+  addr.addr.sin6.sin6_port = htons(20004);
+
+  sctx = coap_new_context(NULL);
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(sctx);
+  coap_context_set_block_mode(sctx, COAP_BLOCK_USE_LIBCOAP |
+                              COAP_BLOCK_SINGLE_BODY);
+  ssession = coap_new_client_session(sctx, NULL, &addr, COAP_PROTO_UDP);
+  CU_ASSERT_PTR_NOT_NULL(ssession);
+  if (!ssession) {
+    coap_free_context(sctx);
+    return;
+  }
+
+  coap_lock_lock(return);
+  res_a = coap_resource_init(coap_make_str_const("a"), 0);
+  res_b = coap_resource_init(coap_make_str_const("b"), 0);
+  if (res_a && res_b) {
+    coap_add_resource_lkd(sctx, res_a);
+    coap_add_resource_lkd(sctx, res_b);
+
+    /* PUT /a with the first of its two blocks */
+    memset(payload, 'a', sizeof(payload));
+    request = coap_pdu_init(COAP_MESSAGE_CON, COAP_REQUEST_CODE_PUT,
+                            coap_new_message_id_lkd(ssession), 256);
+    response = coap_pdu_init(COAP_MESSAGE_ACK, 0, 0, 256);
+    if (request && response) {
+      coap_add_token(request, sizeof(token_a), token_a);
+      coap_add_option(request, COAP_OPTION_URI_PATH, 1, (const uint8_t *)"a");
+      coap_add_option(request, COAP_OPTION_BLOCK1,
+                      coap_encode_var_safe(buf, sizeof(buf),
+                                           (0 << 4) | (1 << 3) | 0), buf);
+      coap_add_option(request, COAP_OPTION_SIZE1,
+                      coap_encode_var_safe(buf, sizeof(buf), 32), buf);
+      coap_add_data(request, sizeof(payload), payload);
+      CU_ASSERT(coap_handle_request_put_block(sctx, ssession, request, response,
+                                              res_a, NULL, &added_block,
+                                              &free_lg_srcv) == 1);
+    }
+    coap_delete_pdu_lkd(response);
+    coap_delete_pdu_lkd(request);
+
+    /* PUT /b with the last block of its own, separate, transfer */
+    memset(payload, 'b', sizeof(payload));
+    request = coap_pdu_init(COAP_MESSAGE_CON, COAP_REQUEST_CODE_PUT,
+                            coap_new_message_id_lkd(ssession), 256);
+    response = coap_pdu_init(COAP_MESSAGE_ACK, 0, 0, 256);
+    if (request && response) {
+      coap_add_token(request, sizeof(token_b), token_b);
+      coap_add_option(request, COAP_OPTION_URI_PATH, 1, (const uint8_t *)"b");
+      coap_add_option(request, COAP_OPTION_BLOCK1,
+                      coap_encode_var_safe(buf, sizeof(buf),
+                                           (1 << 4) | (0 << 3) | 0), buf);
+      coap_add_option(request, COAP_OPTION_SIZE1,
+                      coap_encode_var_safe(buf, sizeof(buf), 32), buf);
+      coap_add_data(request, sizeof(payload), payload);
+      /* Block 0 of /b is still missing, so no body goes to the handler */
+      CU_ASSERT(coap_handle_request_put_block(sctx, ssession, request, response,
+                                              res_b, NULL, &added_block,
+                                              &free_lg_srcv) == 1);
+      length = 0;
+      coap_get_data_large(request, &length, &data, &offset, &total);
+      CU_ASSERT(length == sizeof(payload));
+      if (length == sizeof(payload))
+        CU_ASSERT(memcmp(data, payload, length) == 0);
+    }
+    coap_delete_pdu_lkd(response);
+    coap_delete_pdu_lkd(request);
+  }
+  coap_lock_unlock();
+
+  coap_session_release(ssession);
+  coap_free_context(sctx);
+}
+
 #if COAP_Q_BLOCK_SUPPORT
 static coap_pdu_t *
 qblock2_get_blks(coap_session_t *s, const uint32_t *blks, size_t count) {
@@ -842,6 +944,7 @@ t_init_block_tests(void) {
   BLOCK_TEST(suite, t_block_block1_after_last);
   BLOCK_TEST(suite, t_block_block1_szx_downshift);
   BLOCK_TEST(suite, t_block_block1_szx_gap);
+  BLOCK_TEST(suite, t_block_block1_other_request);
 #if COAP_Q_BLOCK_SUPPORT
   BLOCK_TEST(suite, t_block_qblock2_out_of_order);
 #endif /* COAP_Q_BLOCK_SUPPORT */
