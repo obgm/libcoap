@@ -1019,11 +1019,69 @@ void coap_session_reestablished(coap_session_t *session);
 #define SESSIONS_ITER(e, el, rtmp)  \
   HASH_ITER(hh, (e), el, rtmp)
 
-#define SESSIONS_ITER_SAFE(e, el, rtmp) \
-  for ((el) = (e); (el) && ((rtmp) = (el)->hh.next, 1); (el) = (rtmp))
+/**
+ * Determine what is the next session that is to be used for the next iteration.
+ *
+ * Check @p session_curr is still a valid session (using @p hash_addr) lookup)
+ * If so, use session_cur->hh.next (as @p session_next may not be valid)
+ * If not, check @p session_next is a valid session
+ * If so, use @p session_next
+ * If not, then use @p session_head.
+ * Update @p session_next with the future next session, or NULL.
+ *
+ * @param session_head The first session entry in the the (hashed) linked list.
+ * @param session_curr The session entry just processed.
+ * @param session_next The next session as determined at the start of the loop
+ *                     just processed (updated).
+ * @param addr_hash    The hash value of @p session_curr at the start of the
+ *                     loop just processed (updated).
+ *
+ * @return Next session to use, else NULL.
+ */
+coap_session_t *coap_get_next_session_ep(coap_session_t *session_head,
+                                         coap_session_t *session_curr,
+                                         coap_session_t **session_next,
+                                         coap_addr_hash_t *addr_hash);
 
-#define SESSIONS_FIND(e, k, res) {                     \
+/**
+ * Determine what is the next session that is to be used for the next iteration.
+ *
+ * Check @p session_curr is still a valid session
+ * If so, use session_cur->hh.next (as @p session_next may not be valid)
+ * If not, check @p session_next is a valid session
+ * If so, use @p session_next
+ * If not, then use @p session_head.
+ * Update @p session_next with the future next session, or NULL.
+ *
+ * @param session_head The first session entry in the the (hashed) linked list.
+ * @param session_curr The session entry just processed.
+ * @param session_next The next session as determined at the start of the loop
+ *                     just processed (updated).
+ *
+ * @return Next session to use, else NULL.
+ */
+coap_session_t *coap_get_next_session_cl(coap_session_t *session_head,
+                                         coap_session_t *session_curr,
+                                         coap_session_t **session_next);
+
+#define SESSIONS_ITER_EP_SAFE(e, el, rtmp, hhtmp)                                   \
+  for ((el) = (e), (el) ? memcpy(&(hhtmp), &(el)->addr_hash, sizeof(hhtmp)) : NULL, \
+       (rtmp) = (el) ? (el)->hh.next : NULL;                                        \
+       (el);                                                                        \
+       (el) = coap_get_next_session_ep((e), (el), &(rtmp), &(hhtmp)))
+
+#define SESSIONS_ITER_CL_SAFE(e, el, rtmp)   \
+  for ((el) = (e),                           \
+       (rtmp) = (el) ? (el)->hh.next : NULL; \
+       (el);                                 \
+       (el) = coap_get_next_session_cl((e), (el), &(rtmp)))
+
+#define SESSIONS_FIND(e, k, res) {              \
     HASH_FIND(hh, (e), &(k), sizeof(k), (res)); \
+  }
+
+#define SESSIONS_FIND_HP(e, k, res) {           \
+    HASH_FIND(hh, (e), (k), sizeof(*k), (res)); \
   }
 
 #ifdef __cplusplus
