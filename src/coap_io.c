@@ -339,6 +339,7 @@ coap_io_prepare_io_lkd(coap_context_t *ctx,
   coap_tick_t s_timeout;
 #if COAP_SERVER_SUPPORT
   int check_dtls_timeouts = 0;
+  coap_addr_hash_t t_addr_hash;
 #endif /* COAP_SERVER_SUPPORT */
 #if defined(COAP_EPOLL_SUPPORT) || defined(WITH_LWIP) || defined(RIOT_VERSION)
   (void)sockets;
@@ -416,7 +417,7 @@ coap_io_prepare_io_lkd(coap_context_t *ctx,
         sockets[(*num_sockets)++] = &ep->sock;
     }
 #endif /* ! COAP_EPOLL_SUPPORT && ! WITH_LWIP && ! RIOT_VERSION */
-    SESSIONS_ITER_SAFE(ep->sessions, s, stmp) {
+    SESSIONS_ITER_EP_SAFE(ep->sessions, s, stmp, t_addr_hash) {
       /* Check whether any idle server sessions should be released */
       if (s->type == COAP_SESSION_TYPE_SERVER && s->ref == 0 &&
           s->delayqueue == NULL &&
@@ -550,7 +551,7 @@ release_1:
   }
 #endif /* COAP_SERVER_SUPPORT */
 #if COAP_CLIENT_SUPPORT
-  SESSIONS_ITER_SAFE(ctx->sessions, s, stmp) {
+  SESSIONS_ITER_CL_SAFE(ctx->sessions, s, stmp) {
     if (s->is_rate_limiting) {
       continue;
     }
@@ -825,6 +826,7 @@ coap_io_get_fds_lkd(coap_context_t *ctx,
   unsigned int timeout_ms;
 #if COAP_SERVER_SUPPORT
   coap_endpoint_t *ep;
+  coap_addr_hash_t t_addr_hash;
 
   LL_FOREACH(ctx->endpoint, ep) {
     if (ep->sock.flags & (COAP_SOCKET_WANT_READ | COAP_SOCKET_WANT_ACCEPT)) {
@@ -835,7 +837,7 @@ coap_io_get_fds_lkd(coap_context_t *ctx,
       if (!coap_add_fd(ep->sock.fd, write_fds, have_write_fds, max_write_fds))
         return 0;
     }
-    SESSIONS_ITER_SAFE(ep->sessions, s, rtmp) {
+    SESSIONS_ITER_EP_SAFE(ep->sessions, s, rtmp, t_addr_hash) {
       if (s->sock.flags & (COAP_SOCKET_WANT_READ | COAP_SOCKET_WANT_ACCEPT)) {
         if (!coap_add_fd(s->sock.fd, read_fds, have_read_fds, max_read_fds))
           return 0;
@@ -849,7 +851,7 @@ coap_io_get_fds_lkd(coap_context_t *ctx,
 #endif /* COAP_SERVER_SUPPORT */
 
 #if COAP_CLIENT_SUPPORT
-  SESSIONS_ITER_SAFE(ctx->sessions, s, rtmp) {
+  SESSIONS_ITER_CL_SAFE(ctx->sessions, s, rtmp) {
     if (s->sock.flags & (COAP_SOCKET_WANT_READ | COAP_SOCKET_WANT_ACCEPT)) {
       if (!coap_add_fd(s->sock.fd, read_fds, have_read_fds, max_read_fds))
         return 0;

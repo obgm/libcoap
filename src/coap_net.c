@@ -909,7 +909,7 @@ coap_free_context_lkd(coap_context_t *context) {
 #if COAP_CLIENT_SUPPORT
   coap_session_t *sp, *rtmp;
 
-  SESSIONS_ITER_SAFE(context->sessions, sp, rtmp) {
+  SESSIONS_ITER_CL_SAFE(context->sessions, sp, rtmp) {
     coap_session_release_lkd(sp);
   }
 #endif /* COAP_CLIENT_SUPPORT */
@@ -3018,6 +3018,8 @@ coap_io_do_io_lkd(coap_context_t *ctx, coap_tick_t now) {
   coap_lock_check_locked();
 #if COAP_SERVER_SUPPORT
   coap_endpoint_t *ep, *tmp;
+  coap_addr_hash_t t_addr_hash;
+
   LL_FOREACH_SAFE(ctx->endpoint, ep, tmp) {
     if ((ep->sock.flags & COAP_SOCKET_CAN_READ) != 0)
       coap_read_endpoint(ctx, ep, now);
@@ -3027,7 +3029,7 @@ coap_io_do_io_lkd(coap_context_t *ctx, coap_tick_t now) {
     if ((ep->sock.flags & COAP_SOCKET_CAN_ACCEPT) != 0)
       coap_accept_endpoint(ctx, ep, now, NULL);
 #endif /* !COAP_DISABLE_TCP */
-    SESSIONS_ITER_SAFE(ep->sessions, s, rtmp) {
+    SESSIONS_ITER_EP_SAFE(ep->sessions, s, rtmp, t_addr_hash) {
       /* Make sure the session object is not deleted in one of the callbacks  */
       coap_session_hold_lkd(s);
 #if COAP_CLIENT_SUPPORT
@@ -3047,7 +3049,7 @@ coap_io_do_io_lkd(coap_context_t *ctx, coap_tick_t now) {
 #endif /* COAP_SERVER_SUPPORT */
 
 #if COAP_CLIENT_SUPPORT
-  SESSIONS_ITER_SAFE(ctx->sessions, s, rtmp) {
+  SESSIONS_ITER_CL_SAFE(ctx->sessions, s, rtmp) {
     /* Make sure the session object is not deleted in one of the callbacks  */
     coap_session_hold_lkd(s);
     if ((s->sock.flags & COAP_SOCKET_CAN_CONNECT) != 0) {

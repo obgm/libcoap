@@ -1633,7 +1633,7 @@ coap_session_create_client(coap_context_t *ctx,
       goto error;
     }
     /* Check that this is not a duplicate 4-tuple */
-    SESSIONS_ITER_SAFE(ctx->sessions, s, rtmp) {
+    SESSIONS_ITER_CL_SAFE(ctx->sessions, s, rtmp) {
       if (COAP_PROTO_NOT_RELIABLE(s->proto) &&
           coap_address_equals(&session->addr_info.local,
                               &s->addr_info.local) &&
@@ -2799,11 +2799,12 @@ void
 coap_free_endpoint_lkd(coap_endpoint_t *ep) {
   if (ep) {
     coap_session_t *session, *rtmp;
+    coap_addr_hash_t t_addr_hash;
 
     if (ep->context) {
       /* If fully allocated and inserted */
       coap_lock_check_locked();
-      SESSIONS_ITER_SAFE(ep->sessions, session, rtmp) {
+      SESSIONS_ITER_EP_SAFE(ep->sessions, session, rtmp, t_addr_hash) {
         if (session->ref > 0) {
           coap_session_disconnected_lkd(session, COAP_NACK_NOT_DELIVERABLE);
 #if COAP_CLIENT_SUPPORT
@@ -2977,4 +2978,100 @@ coap_call_home_stop_reconnecting(coap_session_t *session) {
   }
 }
 #endif /* COAP_CLIENT_SUPPORT */
+
+#if COAP_SERVER_SUPPORT
+/*
+ * Get the next session in the linked list off an endpoint (server).
+ */
+coap_session_t *
+coap_get_next_session_ep(coap_session_t *session_head,
+                         coap_session_t *session_curr,
+                         coap_session_t **session_next,
+                         coap_addr_hash_t *addr_hash) {
+  coap_session_t *ch;
+
+  if (!session_head || !*session_next)
+    return NULL;
+
+  /* Check session just used is still valid */
+  SESSIONS_FIND_HP(session_head, addr_hash, ch);
+  if (ch && ch == session_curr) {
+    /* Use the next one */
+    if ((ch = session_curr->hh.next))
+      goto have_valid_next;
+    return NULL;
+  }
+  coap_log_debug("Current session %p no longer exists\n", (void *)session_curr);
+
+  /* Check session provided for next is still valid */
+  for (ch = session_head; ch; ch = ch->hh.next) {
+    if (ch == *session_next)
+      break;
+  }
+  if (ch) {
+    /* Use this one */
+    goto have_valid_next;
+  }
+  coap_log_debug("Next session %p no longer exists\n", (void *)*session_next);
+
+  /* Go back to the start of the list */
+  ch = session_head;
+  coap_log_debug("Restarting session list with %p\n", (void *)ch);
+
+have_valid_next:
+  *session_next = ch->hh.next;
+  if (ch) {
+    memcpy(addr_hash, &ch->addr_hash, sizeof(*addr_hash));
+  }
+  return ch;
+}
+#endif /* COAP_SERVER_SUPPORT */
+
+#if COAP_CLIENT_SUPPORT
+/*
+ * Get the next session in the linked list off an context (client).
+ */
+coap_session_t *
+coap_get_next_session_cl(coap_session_t *session_head,
+                         coap_session_t *session_curr,
+                         coap_session_t **session_next) {
+  coap_session_t *ch;
+
+  if (!session_head)
+    return NULL;
+
+  /* Check session just used is still valid */
+  for (ch = session_head; ch; ch = ch->hh.next) {
+    if (ch == session_curr)
+      break;
+  }
+  if (ch) {
+    /* Use the next one */
+    if ((ch = session_curr->hh.next))
+      goto have_valid_next;
+    return NULL;
+  }
+  coap_log_debug("Current session %p no longer exists\n", (void *)session_curr);
+
+  /* Check session provided for next is still valid */
+  for (ch = session_head; ch; ch = ch->hh.next) {
+    if (ch == *session_next)
+      break;
+  }
+  if (ch) {
+    /* Use this one */
+    goto have_valid_next;
+  }
+  coap_log_debug("Next session %p no longer exists\n", (void *)*session_next);
+
+  /* Go back to the start of the list */
+  ch = session_head;
+  coap_log_debug("Restarting session list with %p\n", (void *)ch);
+
+have_valid_next:
+  *session_next = ch->hh.next;
+  return ch;
+}
+#endif /* COAP_CLIENT_SUPPORT */
+
 #endif  /* COAP_SESSION_C_ */
