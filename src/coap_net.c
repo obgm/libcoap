@@ -3091,6 +3091,29 @@ coap_io_do_epoll_lkd(coap_context_t *ctx, struct epoll_event *events, size_t nev
 
   coap_lock_check_locked();
   coap_ticks(&now);
+#if COAP_THREAD_SAFE
+  /*
+   * A call-back below may release the lock, and another thread may then free
+   * a session that a later entry in events[] points into. The entries were
+   * refreshed under the lock, so hold those sessions now and release exactly
+   * these at the end (a call-back may clear sock->session in between).
+   */
+  coap_session_t *held[COAP_MAX_EPOLL_EVENTS];
+  size_t num_held = 0;
+
+  for (j = 0; j < nevents && num_held < COAP_MAX_EPOLL_EVENTS; j++) {
+    coap_socket_t *sock = (coap_socket_t *)events[j].data.ptr;
+
+    if (sock &&
+#if COAP_SERVER_SUPPORT
+        !sock->endpoint &&
+#endif /* COAP_SERVER_SUPPORT */
+        sock->session) {
+      coap_session_hold_lkd(sock->session);
+      held[num_held++] = sock->session;
+    }
+  }
+#endif /* COAP_THREAD_SAFE */
   for (j = 0; j < nevents; j++) {
     coap_socket_t *sock = (coap_socket_t *)events[j].data.ptr;
 
@@ -3177,6 +3200,10 @@ coap_io_do_epoll_lkd(coap_context_t *ctx, struct epoll_event *events, size_t nev
       }
     }
   }
+#if COAP_THREAD_SAFE
+  for (j = 0; j < num_held; j++)
+    coap_session_unhold_lkd(held[j]);
+#endif /* COAP_THREAD_SAFE */
   /* And update eptimerfd as to when to next trigger */
   coap_ticks(&now);
   coap_io_prepare_epoll_lkd(ctx, now);
