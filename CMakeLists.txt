@@ -83,12 +83,32 @@ if(ENABLE_SANITIZER)
     set(SAN_CFLAGS "/fsanitize=address,undefined")
     set(SAN_LIBS "/fsanitize=address,undefined")
   else()
-    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -fsanitize-address-use-after-scope)
+    add_compile_options(-fsanitize=address,undefined -g -fno-omit-frame-pointer -fsanitize-address-use-after-scope)
     add_link_options(-fsanitize=address,undefined)
-    set(SAN_CFLAGS "-fsanitize=address,undefined -fno-omit-frame-pointer -fsanitize-address-use-after-scope")
+    set(SAN_CFLAGS "-fsanitize=address,undefined -g -fno-omit-frame-pointer -fsanitize-address-use-after-scope")
     set(SAN_LIBS "-fsanitize=address,undefined")
   endif()
   message(STATUS "AddressSanitizer (ASan) and UndefinedBehaviorSanitizer (UBSan) enabled")
+endif()
+
+if(ENABLE_SANITIZER_TSAN)
+  if(ENABLE_SANITIZER)
+    message(
+      FATAL_ERROR
+        "ENABLE_SANITIZER and ENABLE_SANITIZER_TSAN mutually exclusive and cannot be set together")
+  endif()
+  if(MSVC)
+    add_compile_options(/fsanitize=thread)
+    add_link_options(/fsanitize=thread)
+    set(SAN_CFLAGS "/fsanitize=thread")
+    set(SAN_LIBS "/fsanitize=thread")
+  else()
+    add_compile_options(-fsanitize=thread -g)
+    add_link_options(-fsanitize=thread)
+    set(SAN_CFLAGS "-fsanitize=thread -g")
+    set(SAN_LIBS "-fsanitize=thread")
+  endif()
+  message(STATUS "ThreadsSanitizer (TSan) enabled")
 endif()
 
 #
@@ -257,6 +277,10 @@ option(
 option(
   ENABLE_SANITIZER
   "enable AddressSanitizer (ASan) and UndefinedBehaviorSanitizer (UBSan)"
+  OFF)
+option(
+  ENABLE_SANITIZER_TSAN
+  "enable ThreadSanitizer (TSan)"
   OFF)
 set(MAX_LOGGING_LEVEL
     "8"
@@ -772,6 +796,7 @@ message(STATUS "ENABLE_THREAD_NUM_LOGGING........${ENABLE_THREAD_NUM_LOGGING}")
 message(STATUS "ENABLE_DOCS:.....................${ENABLE_DOCS}")
 message(STATUS "ENABLE_EXAMPLES:.................${ENABLE_EXAMPLES}")
 message(STATUS "ENABLE_SANITIZER:................${ENABLE_SANITIZER}")
+message(STATUS "ENABLE_SANITIZER_TSAN:...........${ENABLE_SANITIZER_TSAN}")
 message(STATUS "DTLS_BACKEND:....................${DTLS_BACKEND}")
 if(NOT ENABLE_DTLS)
 message(STATUS "OSCORE_BACKEND:..................${OSCORE_BACKEND}")

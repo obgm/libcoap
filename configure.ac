@@ -1053,10 +1053,27 @@ AC_ARG_ENABLE([sanitizer],
 SAN_CFLAGS=
 SAN_LIBS=
 if test "x$build_sanitizer" = "xyes"; then
-   AX_CHECK_COMPILE_FLAG([-fsanitize=address,undefined], [SAN_CFLAGS="-fsanitize=address,undefined"])
+   AX_CHECK_COMPILE_FLAG([-fsanitize=address,undefined], [SAN_CFLAGS="-fsanitize=address,undefined -g"])
    SAN_LIBS="$SAN_CFLAGS"
    AX_CHECK_COMPILE_FLAG([-fno-omit-frame-pointer], [SAN_CFLAGS="$SAN_CFLAGS -fno-omit-frame-pointer"])
    AX_CHECK_COMPILE_FLAG([-fsanitize-address-use-after-scope], [SAN_CFLAGS="$SAN_CFLAGS -fsanitize-address-use-after-scope"])
+   CFLAGS="$CFLAGS $SAN_CFLAGS"
+fi
+
+# __sanitizer-tsan__
+AC_ARG_ENABLE([sanitizer-tsan],
+              [AS_HELP_STRING([--enable-sanitizer-tsan],
+                              [Enable building with sanitize=thread coverage support [default=no]])],
+              [build_sanitizer_tsan="$enableval"],
+              [build_sanitizer_tsan="no"])
+
+if test "x$enable_sanitizer" = "xyes" -a "x$enable_sanitizer_tsan" = "xyes" ; then
+    AC_MSG_ERROR([==> Both '--enable-sanitizer' and '--enable-sanitizer-tsan' mutually exclusive - cannot be set together!])
+fi
+
+if test "x$build_sanitizer_tsan" = "xyes"; then
+   AX_CHECK_COMPILE_FLAG([-fsanitize=thread], [SAN_CFLAGS="-fsanitize=thread -g"])
+   SAN_LIBS="$SAN_CFLAGS"
    CFLAGS="$CFLAGS $SAN_CFLAGS"
 fi
 
@@ -1769,9 +1786,14 @@ else
     AC_MSG_RESULT([      build static library           : "no"])
 fi
 if test "x$enable_sanitizer" = "xyes"; then
-    AC_MSG_RESULT([      build with sanitizer           : "yes"])
+    AC_MSG_RESULT([      build with sanitizer ASanUBSan : "yes"])
 else
-    AC_MSG_RESULT([      build with sanitizer           : "no"])
+    AC_MSG_RESULT([      build with sanitizer ASanUBSan : "no"])
+fi
+if test "x$enable_sanitizer_tsan" = "xyes"; then
+    AC_MSG_RESULT([      build with sanitizer TSan      : "yes"])
+else
+    AC_MSG_RESULT([      build with sanitizer TSan      : "no"])
 fi
 
 mkdir -p include/coap$LIBCOAP_API_VERSION
