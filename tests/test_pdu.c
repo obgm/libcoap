@@ -1596,6 +1596,37 @@ t_encode_pdu26(void) {
   coap_set_log_level(level);
 }
 
+static void
+t_encode_pdu27(void) {
+  const uint8_t tail[] = { 0xb1, 'a', 0xff, 'd' };
+  const size_t lengths[] = { 255, 270, 4 };
+  uint8_t token[270];
+  coap_opt_iterator_t opt_iter;
+  const uint8_t *data;
+  size_t data_len;
+  size_t n;
+
+  memset(token, 0x5a, sizeof(token));
+  coap_pdu_clear(pdu, pdu->max_size);
+  CU_ASSERT(coap_add_token(pdu, 4, token));
+  CU_ASSERT(coap_add_option(pdu, COAP_OPTION_URI_PATH, 1, (const uint8_t *)"a"));
+  CU_ASSERT(coap_add_data(pdu, 1, (const uint8_t *)"d"));
+
+  for (n = 0; n < sizeof(lengths) / sizeof(lengths[0]); n++) {
+    size_t ext = lengths[n] >= COAP_TOKEN_EXT_2B_BIAS ? 2 :
+                 lengths[n] >= COAP_TOKEN_EXT_1B_BIAS ? 1 : 0;
+
+    CU_ASSERT_FATAL(coap_update_token(pdu, lengths[n], token));
+    CU_ASSERT(pdu->e_token_length == lengths[n] + ext);
+    CU_ASSERT_FATAL(pdu->used_size == lengths[n] + ext + sizeof(tail));
+    CU_ASSERT(memcmp(pdu->token + lengths[n] + ext, tail, sizeof(tail)) == 0);
+    coap_option_iterator_init(pdu, &opt_iter, COAP_OPT_ALL);
+    CU_ASSERT(coap_option_next(&opt_iter) && opt_iter.number == COAP_OPTION_URI_PATH);
+    CU_ASSERT(coap_option_next(&opt_iter) == NULL);
+    CU_ASSERT(coap_get_data(pdu, &data_len, &data) && data_len == 1 && *data == 'd');
+  }
+}
+
 static int
 t_pdu_tests_create(void) {
   pdu = coap_pdu_init(0, 0, 0, COAP_DEFAULT_MTU);
@@ -1679,6 +1710,7 @@ t_init_pdu_tests(void) {
     PDU_ENCODER_TEST(suite[1], t_encode_pdu24);
     PDU_ENCODER_TEST(suite[1], t_encode_pdu25);
     PDU_ENCODER_TEST(suite[1], t_encode_pdu26);
+    PDU_ENCODER_TEST(suite[1], t_encode_pdu27);
 
   } else                         /* signal error */
     fprintf(stderr, "W: cannot add pdu parser test suite (%s)\n",
