@@ -2023,6 +2023,63 @@ t_cbor_large_value(void) {
   free(cbor);
 }
 
+/*
+ * Appendix B.2 CBOR wrapped kid_context must stay inside the caller's option
+ * buffer.  option_buffer[offset] holds the length of the wrapped kid_context
+ * and the wrapping starts at option_buffer[offset+1], so one byte less than
+ * the space left at option_buffer[offset] is available to the wrapping.
+ */
+static void
+t_oscore_option_b_2_wrap(void) {
+  uint8_t option_buffer[255];
+  uint8_t piv_data[1] = { 0x05 };
+  uint8_t kid_context_data[251];
+  uint8_t key_id_data[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };
+  coap_bin_const_t piv = { sizeof(piv_data), piv_data };
+  coap_bin_const_t kid_context = { sizeof(kid_context_data), kid_context_data };
+  coap_bin_const_t key_id = { sizeof(key_id_data), key_id_data };
+  cose_encrypt0_t cose[1];
+  ssize_t len;
+
+  memset(kid_context_data, 0xa5, sizeof(kid_context_data));
+
+  /*
+   * 1 flag byte + 1 partial IV + 1 length byte + 2 CBOR header bytes +
+   * 251 kid_context bytes needs 256 bytes of a 255 byte buffer.
+   */
+  cose_encrypt0_init(cose);
+  cose_encrypt0_set_partial_iv(cose, &piv);
+  cose_encrypt0_set_kid_context(cose, &kid_context);
+  len = oscore_encode_option_value(option_buffer, sizeof(option_buffer), cose,
+                                   0, 1);
+  CU_ASSERT(len == -1);
+
+  /* Same, with a kid that would be written at option_buffer[256] */
+  cose_encrypt0_init(cose);
+  cose_encrypt0_set_partial_iv(cose, &piv);
+  cose_encrypt0_set_kid_context(cose, &kid_context);
+  cose_encrypt0_set_key_id(cose, &key_id);
+  len = oscore_encode_option_value(option_buffer, sizeof(option_buffer), cose,
+                                   0, 1);
+  CU_ASSERT(len == -1);
+
+  /* A kid_context that does fit is still wrapped as before */
+  kid_context.length = 8;
+  cose_encrypt0_init(cose);
+  cose_encrypt0_set_partial_iv(cose, &piv);
+  cose_encrypt0_set_kid_context(cose, &kid_context);
+  cose_encrypt0_set_key_id(cose, &key_id);
+  len = oscore_encode_option_value(option_buffer, sizeof(option_buffer), cose,
+                                   0, 1);
+  CU_ASSERT(len == 20);
+  CU_ASSERT(option_buffer[0] == 0x19);
+  CU_ASSERT(option_buffer[1] == 0x05);
+  CU_ASSERT(option_buffer[2] == 9);
+  CU_ASSERT(option_buffer[3] == 0x48);
+  CU_ASSERT(memcmp(&option_buffer[4], kid_context_data, 8) == 0);
+  CU_ASSERT(memcmp(&option_buffer[12], key_id_data, 8) == 0);
+}
+
 static uint8_t t_oscore_sent_code;
 
 static ssize_t
@@ -2223,6 +2280,8 @@ t_init_oscore_tests(void) {
 
     OSCORE_TEST(t_cbor_large_container_count);
     OSCORE_TEST(t_cbor_large_value);
+
+    OSCORE_TEST(t_oscore_option_b_2_wrap);
   }
 
   return suite[0];

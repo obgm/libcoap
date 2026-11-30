@@ -385,16 +385,23 @@ oscore_encode_option_value(uint8_t *option_buffer,
     if (appendix_b_2) {
       /* Need to CBOR wrap kid_context - yuk! */
       uint8_t *ptr = &option_buffer[offset+1];
+      size_t wrap_len;
 
       if (rem_space < 1)
         return -1;
-      option_buffer[0] |= 0x10;
-      option_buffer[offset] = (uint8_t)oscore_cbor_put_bytes(&ptr, &rem_space,
-                                                             cose->kid_context.s,
-                                                             cose->kid_context.length);
-      offset += option_buffer[offset] + 1;
-      /* rem_space updated by oscore_cbor_put_bytes() */
+      /* The length byte goes into option_buffer[offset] and the wrapped
+         kid_context starts at option_buffer[offset+1], so take the length
+         byte off rem_space before it is passed on as the space left at ptr. */
       rem_space -= 1;
+      /* rem_space is further updated by oscore_cbor_put_bytes() */
+      wrap_len = oscore_cbor_put_bytes(&ptr, &rem_space,
+                                       cose->kid_context.s,
+                                       cose->kid_context.length);
+      if (wrap_len == 0)
+        return -1;
+      option_buffer[0] |= 0x10;
+      option_buffer[offset] = (uint8_t)wrap_len;
+      offset += wrap_len + 1;
     } else {
       if (rem_space < 1 + cose->kid_context.length)
         return -1;
