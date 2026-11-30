@@ -419,6 +419,8 @@ static void
 t_encode_pdu2(void) {
   coap_log_t level = coap_get_log_level();
   size_t old_max = pdu->max_size;
+  coap_pdu_t *small_pdu;
+  coap_bin_const_t check_token;
   int result;
 
   coap_pdu_clear(pdu, 3);        /* set very small PDU size */
@@ -432,8 +434,32 @@ t_encode_pdu2(void) {
   coap_set_log_level(level);
 
   CU_ASSERT(result == 0);
+  check_token = coap_pdu_get_token(pdu);
+  CU_ASSERT(check_token.length == 0);
+  CU_ASSERT(check_token.s == pdu->token);
+  CU_ASSERT(pdu->e_token_length == 0);
+  CU_ASSERT(pdu->used_size == 0);
 
   coap_pdu_clear(pdu, old_max);        /* restore PDU size */
+
+  small_pdu = coap_pdu_init(COAP_MESSAGE_CON, COAP_REQUEST_CODE_GET, 0x1234, 3);
+  CU_ASSERT_PTR_NOT_NULL(small_pdu);
+  if (!small_pdu)
+    return;
+
+  coap_set_log_level(COAP_LOG_CRIT);
+  CU_ASSERT(coap_add_token(small_pdu, 5, (const uint8_t *)"token") == 0);
+  CU_ASSERT(coap_update_token(small_pdu, 5, (const uint8_t *)"token") == 0);
+  CU_ASSERT(coap_add_token(small_pdu, COAP_TOKEN_EXT_MAX + 1,
+                           (const uint8_t *)"token") == 0);
+  coap_set_log_level(level);
+
+  check_token = coap_pdu_get_token(small_pdu);
+  CU_ASSERT(check_token.length == 0);
+  CU_ASSERT(check_token.s == small_pdu->token);
+  CU_ASSERT(small_pdu->e_token_length == 0);
+  CU_ASSERT(small_pdu->used_size == 0);
+  coap_delete_pdu(small_pdu);
 }
 
 static void
