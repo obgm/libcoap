@@ -332,6 +332,10 @@ jobs:
           cd $GITHUB_WORKSPACE/build-${{matrix.TLS}}-cmake
           valgrind --track-origins=yes --leak-check=yes --show-reachable=yes --error-exitcode=123 --quiet --suppressions=$GITHUB_WORKSPACE/tests/valgrind_suppression ./testdriver
           ./coap-server -? 2>&1 | head -10
+      - name: Check coap-client file input
+        if: matrix.TLS == 'no'
+        working-directory: build-no-cmake
+        run: ../tests/test-client-file-input.sh
 
   cmake-build2:
     needs: do-caches

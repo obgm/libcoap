@@ -20,6 +20,8 @@
 #include <sys/stat.h>
 #include <errno.h>
 #ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
 #define strcasecmp _stricmp
 #define strncasecmp _strnicmp
 #define fileno _fileno
@@ -1365,58 +1367,65 @@ cmdline_input(char *text, coap_string_t *buf) {
 
 static int
 cmdline_input_from_file(char *filename, coap_string_t *buf) {
-  FILE *inputfile = NULL;
-  ssize_t len;
-  int result = 1;
-  struct stat statbuf;
+  FILE *inputfile = stdin;
+  size_t capacity = BUFSIZ;
+  int named_file = strcmp(filename, "-") != 0;
+  int result = 0;
 
-  if (!filename || !buf)
-    return 0;
+  if (named_file) {
+    struct stat statbuf;
 
-  if (filename[0] == '-' && !filename[1]) { /* read from stdin */
-    buf->length = 20000;
-    buf->s = (unsigned char *)coap_malloc(buf->length);
-    if (!buf->s)
-      return 0;
-  } else {
-    /* read from specified input file */
-    inputfile = fopen(filename, "r");
+    inputfile = fopen(filename, "rb");
     if (!inputfile) {
-      perror("cmdline_input_from_file: fopen");
+      perror(filename);
       return 0;
     }
-
-    if (fstat(fileno(inputfile), &statbuf) < 0) {
-      perror("cmdline_input_from_file: stat");
-      fclose(inputfile);
-      return 0;
-    }
-
-    buf->length = statbuf.st_size;
-    buf->s = (unsigned char *)coap_malloc(buf->length);
-    if (!buf->s) {
-      fclose(inputfile);
-      return 0;
-    }
+    if (fstat(fileno(inputfile), &statbuf) == 0 && statbuf.st_size > 0 &&
+        (uintmax_t)statbuf.st_size <= SIZE_MAX)
+      capacity = (size_t)statbuf.st_size;
+#ifdef _WIN32
+  } else if (!_isatty(fileno(stdin)) && _setmode(fileno(stdin), _O_BINARY) == -1) {
+    perror("_setmode");
+    return 0;
+#endif
   }
 
-  len = fread(buf->s, 1, buf->length, inputfile ? inputfile : stdin);
+  coap_free(buf->s);
+  buf->length = 0;
+  buf->s = coap_malloc(capacity);
+  if (!buf->s)
+    goto no_memory;
 
-  if (len < 0 || ((size_t)len < buf->length)) {
-    if (ferror(inputfile ? inputfile : stdin) != 0) {
-      perror("cmdline_input_from_file: fread");
-      coap_free(buf->s);
-      buf->length = 0;
-      buf->s = NULL;
-      result = 0;
-    } else {
-      buf->length = len;
-    }
+  for (;;) {
+    size_t available = capacity - buf->length;
+    size_t len = fread(buf->s + buf->length, 1, available, inputfile);
+    uint8_t *data;
+    int next;
+
+    buf->length += len;
+    if (len < available || (next = fgetc(inputfile)) == EOF)
+      break;
+    if (capacity > SIZE_MAX / 2)
+      goto no_memory;
+    capacity *= 2;
+    data = coap_realloc_type(COAP_STRING, buf->s, capacity);
+    if (!data)
+      goto no_memory;
+    buf->s = data;
+    buf->s[buf->length++] = (uint8_t)next;
   }
 
-  if (inputfile)
+  if (ferror(inputfile))
+    perror(filename);
+  else
+    result = 1;
+  goto done;
+
+no_memory:
+  fprintf(stderr, "Cannot allocate payload buffer for %s\n", filename);
+done:
+  if (named_file)
     fclose(inputfile);
-
   return result;
 }
 
@@ -2057,7 +2066,7 @@ main(int argc, char **argv) {
       break;
     case 'f':
       if (!cmdline_input_from_file(optarg, &payload))
-        payload.length = 0;
+        goto failed;
       break;
     case 'g':
       if (!cmdline_input_from_file_f(optarg))
