@@ -248,6 +248,26 @@ jobs:
           tests/testdriver
           examples/coap-server -? 2>&1 | head -10
 
+  build-linux-options:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        TYPE: ["--disable-client-mode --enable-server-mode --disable-proxy-mode", "--enable-client-mode --disable-server-mode --disable-proxy-mode", "--enable-client-mode --enable-server-mode --disable-proxy-mode", "--enable-client-mode --enable-server-mode --enable-proxy-mode"]
+        ASSERT: ["--disable-assert", "--enable-assert"]
+        EPOLL: ["--without-epoll", "--with-epoll"]
+    steps:
+      - uses: actions/checkout@v6
+      - name: setup
+        run: |
+          sudo apt-get update && sudo apt-get install -y libtool libtool-bin
+          ./autogen.sh
+      - name: configure
+        run: |
+          $GITHUB_WORKSPACE/configure --disable-silent-rules --disable-documentation --enable-examples --disable-tests --disable-dtls --enable-sanitizer ${{matrix.TYPE}} ${{matrix.ASSERT}} ${{matrix.EPOLL}}
+      - name: compile
+        run: |
+          make EXTRA_CFLAGS=-Werror && make check EXTRA_CFLAGS=-Werror
+
   build-linux-sanitizer-32:
     runs-on: ubuntu-latest
     steps:
