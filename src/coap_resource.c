@@ -1357,22 +1357,22 @@ coap_notify_observers(coap_context_t *context, coap_resource_t *r,
 
         /* obs may get deleted during callback (potentially by another thread) */
         if (r->flags & COAP_RESOURCE_SAFE_REQUEST_HANDLER) {
-          coap_lock_callback_release(h(r, obs->session, obs->pdu, query, response),
+          coap_lock_callback_release(h(r, obs_session, obs_pdu, query, response),
                                      /* context is being freed off */
                                      coap_delete_string(query);
                                      coap_delete_pdu_lkd(response);
-                                     coap_session_release_lkd(obs_session);
+                                     coap_session_unhold_lkd(obs_session);
                                      coap_pdu_release_lkd(obs_pdu);
                                      r->list_being_traversed = 0;
                                      coap_resource_release_lkd(r);
                                      return);
         } else {
           coap_lock_specific_callback_release(&r->lock,
-                                              h(r, obs->session, obs->pdu, query, response),
+                                              h(r, obs_session, obs_pdu, query, response),
                                               /* context is being freed off */
                                               coap_delete_string(query);
                                               coap_delete_pdu_lkd(response);
-                                              coap_session_release_lkd(obs_session);
+                                              coap_session_unhold_lkd(obs_session);
                                               coap_pdu_release_lkd(obs_pdu);
                                               r->list_being_traversed = 0;
                                               coap_resource_release_lkd(r);
