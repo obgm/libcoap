@@ -1584,6 +1584,18 @@ t_encode_pdu25(void) {
   coap_delete_optlist(optlist);
 }
 
+static void
+t_encode_pdu26(void) {
+  coap_log_t level = coap_get_log_level();
+
+  coap_pdu_clear(pdu, pdu->max_size);
+  CU_ASSERT(coap_pdu_encode_header(pdu, COAP_PROTO_UDP) == 4);
+
+  coap_set_log_level(COAP_LOG_CRIT);
+  CU_ASSERT(coap_pdu_encode_header(pdu, (coap_proto_t)999) == 0);
+  coap_set_log_level(level);
+}
+
 static int
 t_pdu_tests_create(void) {
   pdu = coap_pdu_init(0, 0, 0, COAP_DEFAULT_MTU);
@@ -1666,6 +1678,7 @@ t_init_pdu_tests(void) {
     PDU_ENCODER_TEST(suite[1], t_encode_pdu23);
     PDU_ENCODER_TEST(suite[1], t_encode_pdu24);
     PDU_ENCODER_TEST(suite[1], t_encode_pdu25);
+    PDU_ENCODER_TEST(suite[1], t_encode_pdu26);
 
   } else                         /* signal error */
     fprintf(stderr, "W: cannot add pdu parser test suite (%s)\n",

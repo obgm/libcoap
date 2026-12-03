@@ -1718,6 +1718,7 @@ coap_pdu_encode_header(coap_pdu_t *pdu, coap_proto_t proto) {
 #endif /* ! COAP_DISABLE_TCP */
   } else {
     coap_log_warn("coap_pdu_encode_header: unsupported protocol\n");
+    return 0;
   }
   return pdu->hdr_size;
 }
