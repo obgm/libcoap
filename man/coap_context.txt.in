@@ -13,6 +13,10 @@ NAME
 coap_context,
 coap_new_context,
 coap_free_context,
+coap_context_set_max_client_sessions,
+coap_context_get_max_client_sessions,
+coap_context_set_max_server_sessions,
+coap_context_get_max_server_sessions,
 coap_context_set_max_idle_sessions,
 coap_context_get_max_idle_sessions,
 coap_context_set_max_handshake_sessions,
@@ -39,6 +43,16 @@ SYNOPSIS
 *coap_context_t *coap_new_context(const coap_address_t *_listen_addr_);*
 
 *void coap_free_context(coap_context_t *_context_);*
+
+*void coap_context_set_max_client_sessions(coap_context_t *_context_,
+unsigned int _max_sessions_);*
+
+*unsigned int coap_context_get_max_client_sessions(const coap_context_t *_context_);*
+
+*void coap_context_set_max_server_sessions(coap_context_t *_context_,
+unsigned int _max_sessions_);*
+
+*unsigned int coap_context_get_max_server_sessions(const coap_context_t *_context_);*
 
 *void coap_context_set_max_idle_sessions(coap_context_t *_context_,
 unsigned int _max_idle_sessions_);*
@@ -134,12 +148,46 @@ are using _context_, it is not recommended to call *coap_free_context*() as
 various libcoap APIs will unexpectedly fail. It is best to clear down those other
 threads first before calling *coap_free_context*().
 
+*Function: coap_context_set_max_client_sessions()*
+
+The *coap_context_set_max_client_sessions*() function sets the maximum number of
+client sessions to _max_sessions_ for _context_. If this number is
+exceeded, the request for a new client session fails.
+If set to 0 (unsafe against DoS attacks for proxies) the number of sessions
+is unrestrited.
+The default is 1000.
+
+*Function: coap_context_get_max_client_sessions()*
+
+The *coap_context_get_max_client_sessions*() function returns the maximum
+number of client sessions for _context_.
+
+*Function: coap_context_set_max_server_sessions()*
+
+The *coap_context_set_max_sessions*() function sets the maximum number of
+server sessions to _max_sessions_ for _context_. If this number is
+exceeded, the least recently used idle server session is then used for the
+new incoming server session.  If there are no idle sessions, then a new server
+session setup will fail.
+If set to 0 (unsafe against DoS attacks) the number of server sessions
+is not monitored. Otherwise, this number includes sessions that are idle or in
+a (D)TLS initial handshake, but not client sessions.  The default is 1000.
+An idle session is one that has no outstanding activity, but there is a chance
+that a client may initiate another request at some point in the future.
+
+*Function: coap_context_get_max_server_sessions()*
+
+The *coap_context_get_max_server_sessions*() function returns the maximum number
+of server sessions for _context_.
+
 *Function: coap_context_set_max_idle_sessions()*
 
 The *coap_context_set_max_idle_sessions*() function sets the maximum number of
-idle server sessions to _max_idle_sessions_ for _context_.  If this number is
-exceeded, the least recently used server session is completely removed. 0 (the
-initial default) means that the number of idle sessions is not monitored.
+idle server sessions to _max_idle_sessions_ for _context_. If this number is
+exceeded, the least recently used server idle session is is then used for the
+new incoming server session.
+If set to 0 (the default) means that the number is not monitored and will be limited
+by coap_context_set_max_server_sessions().
 
 *Function: coap_context_get_max_idle_sessions()*
 
@@ -151,8 +199,12 @@ of idle server sessions for _context_.
 The *coap_context_set_max_handshake_sessions*() function sets the maximum
 number of outstanding server sessions in (D)TLS handshake to
 _max_handshake_sessions_ for _context_.  If this number is exceeded, the least
-recently used server session in handshake is completely removed. 0 (the default)
-means that the number of handshakes is not monitored.
+recently used server session in handshake is then used for the
+new incoming server session. (D)TLS handshakes are timed out after 30 seconds.
+If set to 0 (not recommended), then there is no checking of handshake sessions until
+the *coap_context_set_max_server_sessions*() limit is hit.
+The handshake session count check follows the idle session count.
+The default is 100.
 
 *Function: coap_context_get_max_handshake_sessions()*
 
@@ -273,12 +325,16 @@ the _context_. A registered option should only be for options that libcoap
 library does not know about (not defined in the CoAP RFCs). On receipt or
 sending of a PDU, this registered option will get ignored when checking
 for unknown critical options, duplicate options or the options defined as
-Reserved in RFC 7252 Table 7.
+Reserved in RFC 7252 Table 7 and other supported CoAP RFCs.
 
 RETURN VALUES
 -------------
 *coap_new_context*() returns a newly created context or
 NULL if there is a creation failure.
+
+*coap_context_get_max_client_sessions*() returns the maximum number of client sessions.
+
+*coap_context_get_max_server_sessions*() returns the maximum number of server sessions.
 
 *coap_context_get_max_idle_sessions*() returns the maximum number of idle
 server sessions.

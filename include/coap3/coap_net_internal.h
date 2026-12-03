@@ -170,12 +170,29 @@ struct coap_context_t {
   unsigned int session_timeout;    /**< Number of seconds of inactivity after
                                         which an unused session will be closed.
                                         0 means use default. */
-  unsigned int max_idle_sessions;  /**< Maximum number of simultaneous unused
-                                        sessions per endpoint. 0 means no
-                                        maximum. */
+#if COAP_SERVER_SUPPORT
+  unsigned int max_idle_sessions;  /**< Maximum number of simultaneous idle
+                                        sessions per endpoint. If 0 (unlimited),
+                                        limited by max_server_sessions. */
+  unsigned int max_server_sessions; /**< Maximum number of simultaneous
+                                        sessions per endpoint. 0 (unlimited) unsafe
+                                        against DoS.
+                                        Default 1000. */
+  unsigned int current_server_sessions; /**< Current number of simultaneous
+                                             server sessions per endpoint. */
   unsigned int max_handshake_sessions; /**< Maximum number of simultaneous
-                                            negotiating sessions per endpoint. 0
-                                            means use default. */
+                                            negotiating sessions per endpoint.
+                                            0 (unlimited) unsafe.
+                                            Default 100. */
+#endif /* COAP_SERVER_SUPPORT */
+#if COAP_CLIENT_SUPPORT
+  unsigned int max_client_sessions; /**< Maximum number of simultaneous
+                                        client sessions. 0 (unlimited) unsafe
+                                        against DoS )if a proxy).
+                                        Default 1000. */
+  unsigned int current_client_sessions; /**< Current number of simultaneous
+                                             client sessions. */
+#endif /* COAP_CLIENT_SUPPORT */
   unsigned int ping_timeout;           /**< Minimum inactivity time before
                                             sending a ping message. 0 means
                                             disabled. */

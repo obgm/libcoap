@@ -518,23 +518,85 @@ coap_context_set_max_token_size(coap_context_t *context,
 void
 coap_context_set_max_idle_sessions(coap_context_t *context,
                                    unsigned int max_idle_sessions) {
+#if COAP_SERVER_SUPPORT
   context->max_idle_sessions = max_idle_sessions;
+#else /* ! COAP_SERVER_SUPPORT */
+  (void)context;
+  (void)max_idle_sessions;
+#endif /* ! COAP_SERVER_SUPPORT */
 }
 
 unsigned int
 coap_context_get_max_idle_sessions(const coap_context_t *context) {
+#if COAP_SERVER_SUPPORT
   return context->max_idle_sessions;
+#else /* ! COAP_SERVER_SUPPORT */
+  (void)context;
+  return 0;
+#endif /* ! COAP_SERVER_SUPPORT */
+}
+
+void
+coap_context_set_max_server_sessions(coap_context_t *context,
+                                     unsigned int max_sessions) {
+#if COAP_SERVER_SUPPORT
+  context->max_server_sessions = max_sessions;
+#else /* ! COAP_SERVER_SUPPORT */
+  (void)context;
+  (void)max_sessions;
+#endif /* ! COAP_SERVER_SUPPORT */
+}
+
+unsigned int
+coap_context_get_max_server_sessions(const coap_context_t *context) {
+#if COAP_SERVER_SUPPORT
+  return context->max_server_sessions;
+#else /* ! COAP_SERVER_SUPPORT */
+  (void)context;
+  return 0;
+#endif /* ! COAP_SERVER_SUPPORT */
+}
+
+void
+coap_context_set_max_client_sessions(coap_context_t *context,
+                                     unsigned int max_sessions) {
+#if COAP_CLIENT_SUPPORT
+  context->max_client_sessions = max_sessions;
+#else /* ! COAP_CLIENT_SUPPORT */
+  (void)context;
+  (void)max_sessions;
+#endif /* ! COAP_CLIENT_SUPPORT */
+}
+
+unsigned int
+coap_context_get_max_client_sessions(const coap_context_t *context) {
+#if COAP_CLIENT_SUPPORT
+  return context->max_client_sessions;
+#else /* ! COAP_CLIENT_SUPPORT */
+  (void)context;
+  return 0;
+#endif /* ! COAP_CLIENT_SUPPORT */
 }
 
 void
 coap_context_set_max_handshake_sessions(coap_context_t *context,
                                         unsigned int max_handshake_sessions) {
+#if COAP_SERVER_SUPPORT
   context->max_handshake_sessions = max_handshake_sessions;
+#else /* ! COAP_SERVER_SUPPORT */
+  (void)context;
+  (void)max_handshake_sessions;
+#endif /* ! COAP_SERVER_SUPPORT */
 }
 
 unsigned int
 coap_context_get_max_handshake_sessions(const coap_context_t *context) {
+#if COAP_SERVER_SUPPORT
   return context->max_handshake_sessions;
+#else /* ! COAP_SERVER_SUPPORT */
+  (void)context;
+  return 0;
+#endif /* ! COAP_SERVER_SUPPORT */
 }
 
 static unsigned int s_csm_timeout = 30;
@@ -803,6 +865,16 @@ coap_new_context(const coap_address_t *listen_addr) {
   c->csm_timeout_ms = 1000;
   c->csm_max_message_size = COAP_DEFAULT_MAX_PDU_RX_SIZE;
 
+  /* set default session max counts */
+#if COAP_CLIENT_SUPPORT
+  c->max_client_sessions = COAP_DEFAULT_MAX_CLIENT_SESSIONS;
+#endif /* COAP_CLIENT_SUPPORT */
+#if COAP_SERVER_SUPPORT
+  c->max_server_sessions = COAP_DEFAULT_MAX_SERVER_SESSIONS;
+  c->max_idle_sessions = COAP_DEFAULT_SESSION_MAX_IDLE;
+  c->max_handshake_sessions = COAP_DEFAULT_SESSION_MAX_HANDSHAKES;
+#endif /* COAP_SERVER_SUPPORT */
+
 #if COAP_SERVER_SUPPORT
   if (listen_addr) {
     coap_endpoint_t *endpoint = coap_new_endpoint_lkd(c, listen_addr, COAP_PROTO_UDP);
@@ -962,6 +1034,12 @@ coap_free_context_lkd(coap_context_t *context) {
 #if COAP_THREAD_SAFE && !WITH_LWIP
   coap_io_process_remove_threads_lkd(context);
 #endif /* COAP_THREAD_SAFE && !WITH_LWIP */
+#if COAP_SERVER_SUPPORT && COAP_SESSIONS_COUNT_CHECK
+  assert(context->current_server_sessions == 0);
+#endif /* COAP_SERVER_SUPPORT && COAP_SESSIONS_COUNT_CHECK */
+#if COAP_CLIENT_SUPPORT && COAP_SESSIONS_COUNT_CHECK
+  assert(context->current_client_sessions == 0);
+#endif /* COAP_CLIENT_SUPPORT && COAP_SESSIONS_COUNT_CHECK */
   coap_free_type(COAP_CONTEXT, context);
   coap_dump_memory_type_counts(COAP_LOG_DEBUG);
 }
