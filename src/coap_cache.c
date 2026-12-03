@@ -92,6 +92,7 @@ coap_cache_derive_key_w_ignore(const coap_session_t *session,
   coap_digest_ctx_t *dctx;
   coap_digest_t digest;
   coap_cache_key_t *cache_key;
+  uint8_t code;
 
   if (!coap_option_iterator_init(pdu, &opt_iter, COAP_OPT_ALL)) {
     return NULL;
@@ -107,6 +108,14 @@ coap_cache_derive_key_w_ignore(const coap_session_t *session,
     if (!coap_digest_update(dctx, (const uint8_t *)&session, sizeof(session))) {
       goto update_fail;
     }
+  }
+  /*
+   * https://rfc-editor.org/rfc/rfc7252#section-5.6 the request method has to
+   * match as well, so it is part of the cache-key.
+   */
+  code = (uint8_t)pdu->code;
+  if (!coap_digest_update(dctx, &code, sizeof(code))) {
+    goto update_fail;
   }
   while ((option = coap_option_next(&opt_iter))) {
     if (is_cache_key(opt_iter.number, cache_ignore_count,
