@@ -375,9 +375,11 @@ int coap_context_get_coap_fd(const coap_context_t *context);
 
 /**
  * Set the maximum idle sessions count. The number of server sessions that
- * are currently not in use. If this number is exceeded, the least recently
- * used server session is completely removed.
- * 0 (the default) means that the number is not monitored.
+ * are currently idle (not in use). If this number is exceeded, the least recently
+ * used idle server session is completely removed when a new server session
+ * is requested.
+ * 0 (the default) means that the number is not monitored and will be limited
+ * by coap_context_set_max_server_sessions().
  *
  * @param context           The coap_context_t object.
  * @param max_idle_sessions The maximum idle session count.
@@ -390,9 +392,52 @@ void coap_context_set_max_idle_sessions(coap_context_t *context,
  *
  * @param context The coap_context_t object.
  *
- * @return The count of max idle sessions.
+ * @return The count of maxmum idle sessions.
  */
 unsigned int coap_context_get_max_idle_sessions(const coap_context_t *context);
+
+/**
+ * Set the maximum server sessions count.  If this number is exceeded, the least
+ * recently used idle server session is completely removed when a new server session
+ * is requested.
+ * The default is 1000. If set to 0 (not recommended as DoS can occur), then the
+ * number of server sessions is unrestricted.
+ *
+ * @param context      The coap_context_t object.
+ * @param max_sessions The maximum server session count.
+ */
+void coap_context_set_max_server_sessions(coap_context_t *context,
+                                          unsigned int max_sessions);
+
+/**
+ * Get the maximum server sessions count.
+ *
+ * @param context The coap_context_t object.
+ *
+ * @return The count of maximum server sessions.
+ */
+unsigned int coap_context_get_max_server_sessions(const coap_context_t *context);
+
+/**
+ * Set the maximum client sessions count.  If this number is exceeded, then
+ * the request for a new client session fails.
+ * The default is 1000. If set to 0 (not recommended as DoS can occur if a Proxy),
+ * then the number of client sessions is unrestricted.
+ *
+ * @param context      The coap_context_t object.
+ * @param max_sessions The maximum client session count.
+ */
+void coap_context_set_max_client_sessions(coap_context_t *context,
+                                          unsigned int max_sessions);
+
+/**
+ * Get the maximum client sessions count.
+ *
+ * @param context The coap_context_t object.
+ *
+ * @return The count of maximum client sessions.
+ */
+unsigned int coap_context_get_max_client_sessions(const coap_context_t *context);
 
 /**
  * Set the session timeout value. The number of seconds of inactivity after

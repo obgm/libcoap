@@ -679,14 +679,28 @@ coap_session_free(coap_session_t *session) {
 #if COAP_SERVER_SUPPORT
   coap_delete_bin_const(session->client_cid);
   if (session->endpoint) {
-    if (session->endpoint->sessions)
+    if (session->endpoint->sessions) {
       SESSIONS_DELETE(session->endpoint->sessions, session);
+#if COAP_SESSIONS_COUNT_CHECK
+      assert(session->endpoint->context->current_server_sessions);
+#endif /* COAP_SESSIONS_COUNT_CHECK */
+      if (session->endpoint->context->current_server_sessions) {
+        session->endpoint->context->current_server_sessions--;
+      }
+    }
   } else
 #endif /* COAP_SERVER_SUPPORT */
 #if COAP_CLIENT_SUPPORT
     if (session->context) {
-      if (session->context->sessions)
+      if (session->context->sessions) {
         SESSIONS_DELETE(session->context->sessions, session);
+#if COAP_SESSIONS_COUNT_CHECK
+        assert(session->context->current_client_sessions);
+#endif /* COAP_SESSIONS_COUNT_CHECK */
+        if (session->context->current_client_sessions) {
+          session->context->current_client_sessions--;
+        }
+      }
     }
   coap_delete_bin_const(session->req_token);
 #endif /* COAP_CLIENT_SUPPORT */
@@ -1329,6 +1343,7 @@ coap_session_cid_update_addr(coap_session_t *session) {
   coap_make_addr_hash(&session->addr_hash, session->endpoint->proto,
                       &session->addr_info);
   SESSIONS_ADD(session->endpoint->sessions, session);
+  /* No overall change to current_server_sessions */
   coap_log_info("***%s: CID: New Client Session\n", coap_session_str(session));
 }
 
@@ -1419,20 +1434,29 @@ coap_endpoint_get_session(coap_endpoint_t *endpoint,
       num_idle >= endpoint->context->max_idle_sessions) {
     coap_handle_event_lkd(oldest->context, COAP_EVENT_SERVER_SESSION_DEL, oldest);
     coap_session_free(oldest);
+    oldest = NULL;
   } else if (oldest_hs) {
-    coap_log_warn("***%s: Incomplete session timed out\n",
+    coap_log_warn("***%s: Incomplete (D)TLS session timed out\n",
                   coap_session_str(oldest_hs));
     coap_handle_event_lkd(oldest_hs->context, COAP_EVENT_SERVER_SESSION_DEL, oldest_hs);
     coap_session_free(oldest_hs);
   }
 
-  if (num_hs > (endpoint->context->max_handshake_sessions ?
-                endpoint->context->max_handshake_sessions :
-                COAP_DEFAULT_MAX_HANDSHAKE_SESSIONS)) {
+  if (endpoint->context->max_handshake_sessions > 0 &&
+      num_hs > endpoint->context->max_handshake_sessions) {
     /* Maxed out on number of sessions in (D)TLS negotiation state */
     coap_log_debug("Outstanding sessions in COAP_SESSION_STATE_HANDSHAKE too "
-                   "large.  New request ignored\n");
+                   "large. New request ignored\n");
     return NULL;
+  }
+  if (endpoint->context->current_server_sessions >= endpoint->context->max_server_sessions) {
+    if (oldest) {
+      coap_handle_event_lkd(oldest->context, COAP_EVENT_SERVER_SESSION_DEL, oldest);
+      coap_session_free(oldest);
+      oldest = NULL;
+    } else {
+      return NULL;
+    }
   }
 
   if (endpoint->proto == COAP_PROTO_DTLS) {
@@ -1529,6 +1553,7 @@ coap_endpoint_get_session(coap_endpoint_t *endpoint,
       session->type = COAP_SESSION_TYPE_HELLO;
     }
     SESSIONS_ADD(endpoint->sessions, session);
+    endpoint->context->current_server_sessions++;
     coap_log_debug("***%s: session %p: new incoming session\n",
                    coap_session_str(session), (void *)session);
     coap_handle_event_lkd(session->context, COAP_EVENT_SERVER_SESSION_NEW, session);
@@ -1607,6 +1632,10 @@ coap_session_create_client(coap_context_t *ctx,
     assert(0);
     return NULL;
   }
+  if (ctx->max_client_sessions &&
+      ctx->current_client_sessions >= ctx->max_client_sessions)
+    return NULL;
+
   session = coap_make_session(proto, COAP_SESSION_TYPE_CLIENT, NULL,
                               local_if, server, 0, ctx, NULL);
   if (!session)
@@ -1672,6 +1701,7 @@ coap_session_create_client(coap_context_t *ctx,
     session->proxy_session = 1;
 #endif /* COAP_SERVER_SUPPORT */
   SESSIONS_ADD(ctx->sessions, session);
+  ctx->current_client_sessions++;
   return session;
 
 error:
@@ -1679,8 +1709,10 @@ error:
    * Need to add in the session as coap_session_release_lkd()
    * will call SESSIONS_DELETE in coap_session_free().
    */
-  if (session)
+  if (session) {
     SESSIONS_ADD(ctx->sessions, session);
+    ctx->current_client_sessions++;
+  }
   coap_session_release_lkd(session);
   return NULL;
 }
@@ -2343,6 +2375,7 @@ coap_new_server_session(coap_context_t *ctx, coap_endpoint_t *ep, void *extra) {
                      __func__);
 #endif /* COAP_EPOLL_SUPPORT */
   SESSIONS_ADD(ep->sessions, session);
+  ctx->current_server_sessions++;
   if (session) {
     coap_ticks(&now);
     session->last_rx_tx = now;
@@ -2362,6 +2395,7 @@ error:
    */
   if (session) {
     SESSIONS_ADD(ep->sessions, session);
+    ctx->current_server_sessions++;
     coap_session_free(session);
   }
   return NULL;
@@ -2481,7 +2515,10 @@ coap_session_set_type_client_lkd(coap_session_t *session, int report_changed) {
     session->type = COAP_SESSION_TYPE_CLIENT;
     if (session->endpoint) {
       SESSIONS_DELETE(session->endpoint->sessions, session);
+      if (session->context->current_server_sessions)
+        session->context->current_server_sessions--;
       SESSIONS_ADD(session->context->sessions, session);
+      session->context->current_client_sessions++;
       if (COAP_PROTO_NOT_RELIABLE(session->proto)) {
         session->sock = session->endpoint->sock;
         session->sock.flags |= COAP_SOCKET_SLAVE;
@@ -2569,9 +2606,12 @@ coap_session_set_type_server_lkd(coap_session_t *session) {
     if (session->context) {
       if (session->context->sessions) {
         SESSIONS_DELETE(session->context->sessions, session);
+        if (session->context->current_client_sessions)
+          session->context->current_client_sessions--;
       }
     }
     SESSIONS_ADD(ep->sessions, session);
+    ep->context->current_server_sessions++;
     session->endpoint = ep;
     session->type = COAP_SESSION_TYPE_SERVER;
     coap_session_release_lkd(session);
