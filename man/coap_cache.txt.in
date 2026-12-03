@@ -122,8 +122,9 @@ FUNCTIONS
 
 *Function: coap_cache_derive_key()*
 
-The *coap_cache_derive_key*() function abstracts all the non NoCacheKey CoAP
-options, ignores the CoAP Observe option and includes a FETCH body from _pdu_.
+The *coap_cache_derive_key*() function abstracts the request method and all
+the non NoCacheKey CoAP options, ignores the CoAP Observe option and includes
+a FETCH body from _pdu_.
 If _session_based_ is COAP_CACHE_IS_SESSION_BASED, then _session_ pointer is
 also included. CoAP options can be specifically ignored by the use of
 *coap_cache_ignore_options*().  A digest is then built from all of the
@@ -131,12 +132,13 @@ information and returned. NULL is returned on error.
 
 *Function: coap_cache_derive_key_w_ignore()*
 
-The *coap_cache_derive_key_w_ignore*() function abstracts all the non
-NoCacheKey CoAP options, ignores the CoAP Observe option and includes a FETCH
-body from _pdu_. Further options to ignore are specified by the _ignore_count_
-of _ignore_options_.  If _session_based_ is COAP_CACHE_IS_SESSION_BASED, then
-_session_ pointer is also included. A digest is then built from all of the
-information and returned. NULL is returned on error.
+The *coap_cache_derive_key_w_ignore*() function abstracts the request method
+and all the non NoCacheKey CoAP options, ignores the CoAP Observe option and
+includes a FETCH body from _pdu_. Further options to ignore are specified by
+the _ignore_count_ of _ignore_options_.  If _session_based_ is
+COAP_CACHE_IS_SESSION_BASED, then _session_ pointer is also included. A digest
+is then built from all of the information and returned. NULL is returned on
+error.
 
 *Function: coap_delete_cache_key()*
 

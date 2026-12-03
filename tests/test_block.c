@@ -793,6 +793,105 @@ t_block_block1_other_request(void) {
   coap_free_context(sctx);
 }
 
+/*
+ * The method is part of the Cache-Key, so a block of a PUT transfer must not
+ * be added to the body of a POST transfer to the same resource.
+ */
+static void
+t_block_block1_other_method(void) {
+  static const uint8_t token_put[] = { 0x70 };
+  static const uint8_t token_post[] = { 0x71 };
+  coap_context_t *sctx;
+  coap_session_t *ssession;
+  coap_resource_t *resource;
+  coap_address_t addr;
+  coap_lg_srcv_t *free_lg_srcv;
+  coap_pdu_t *request;
+  coap_pdu_t *response;
+  const uint8_t *data;
+  uint8_t payload[16];
+  uint8_t buf[4];
+  size_t length;
+  size_t offset;
+  size_t total;
+  int added_block;
+
+  coap_address_init(&addr);
+  addr.size = sizeof(struct sockaddr_in6);
+  addr.addr.sin6.sin6_family = AF_INET6;
+  addr.addr.sin6.sin6_addr = in6addr_loopback;
+  addr.addr.sin6.sin6_port = htons(20005);
+
+  sctx = coap_new_context(NULL);
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(sctx);
+  coap_context_set_block_mode(sctx, COAP_BLOCK_USE_LIBCOAP |
+                              COAP_BLOCK_SINGLE_BODY);
+  ssession = coap_new_client_session(sctx, NULL, &addr, COAP_PROTO_UDP);
+  CU_ASSERT_PTR_NOT_NULL(ssession);
+  if (!ssession) {
+    coap_free_context(sctx);
+    return;
+  }
+
+  coap_lock_lock(return);
+  resource = coap_resource_init(coap_make_str_const("a"), 0);
+  if (resource) {
+    coap_add_resource_lkd(sctx, resource);
+
+    /* PUT /a with the first of its two blocks */
+    memset(payload, 'p', sizeof(payload));
+    request = coap_pdu_init(COAP_MESSAGE_CON, COAP_REQUEST_CODE_PUT,
+                            coap_new_message_id_lkd(ssession), 256);
+    response = coap_pdu_init(COAP_MESSAGE_ACK, 0, 0, 256);
+    if (request && response) {
+      coap_add_token(request, sizeof(token_put), token_put);
+      coap_add_option(request, COAP_OPTION_URI_PATH, 1, (const uint8_t *)"a");
+      coap_add_option(request, COAP_OPTION_BLOCK1,
+                      coap_encode_var_safe(buf, sizeof(buf),
+                                           (0 << 4) | (1 << 3) | 0), buf);
+      coap_add_option(request, COAP_OPTION_SIZE1,
+                      coap_encode_var_safe(buf, sizeof(buf), 32), buf);
+      coap_add_data(request, sizeof(payload), payload);
+      CU_ASSERT(coap_handle_request_put_block(sctx, ssession, request, response,
+                                              resource, NULL, &added_block,
+                                              &free_lg_srcv) == 1);
+    }
+    coap_delete_pdu_lkd(response);
+    coap_delete_pdu_lkd(request);
+
+    /* POST /a with the last block of its own, separate, transfer */
+    memset(payload, 'o', sizeof(payload));
+    request = coap_pdu_init(COAP_MESSAGE_CON, COAP_REQUEST_CODE_POST,
+                            coap_new_message_id_lkd(ssession), 256);
+    response = coap_pdu_init(COAP_MESSAGE_ACK, 0, 0, 256);
+    if (request && response) {
+      coap_add_token(request, sizeof(token_post), token_post);
+      coap_add_option(request, COAP_OPTION_URI_PATH, 1, (const uint8_t *)"a");
+      coap_add_option(request, COAP_OPTION_BLOCK1,
+                      coap_encode_var_safe(buf, sizeof(buf),
+                                           (1 << 4) | (0 << 3) | 0), buf);
+      coap_add_option(request, COAP_OPTION_SIZE1,
+                      coap_encode_var_safe(buf, sizeof(buf), 32), buf);
+      coap_add_data(request, sizeof(payload), payload);
+      /* Block 0 of the POST is still missing, so no body goes to the handler */
+      CU_ASSERT(coap_handle_request_put_block(sctx, ssession, request, response,
+                                              resource, NULL, &added_block,
+                                              &free_lg_srcv) == 1);
+      length = 0;
+      coap_get_data_large(request, &length, &data, &offset, &total);
+      CU_ASSERT(length == sizeof(payload));
+      if (length == sizeof(payload))
+        CU_ASSERT(memcmp(data, payload, length) == 0);
+    }
+    coap_delete_pdu_lkd(response);
+    coap_delete_pdu_lkd(request);
+  }
+  coap_lock_unlock();
+
+  coap_session_release(ssession);
+  coap_free_context(sctx);
+}
+
 #if COAP_Q_BLOCK_SUPPORT
 static coap_pdu_t *
 qblock2_get_blks(coap_session_t *s, const uint32_t *blks, size_t count) {
@@ -945,6 +1044,7 @@ t_init_block_tests(void) {
   BLOCK_TEST(suite, t_block_block1_szx_downshift);
   BLOCK_TEST(suite, t_block_block1_szx_gap);
   BLOCK_TEST(suite, t_block_block1_other_request);
+  BLOCK_TEST(suite, t_block_block1_other_method);
 #if COAP_Q_BLOCK_SUPPORT
   BLOCK_TEST(suite, t_block_qblock2_out_of_order);
 #endif /* COAP_Q_BLOCK_SUPPORT */
