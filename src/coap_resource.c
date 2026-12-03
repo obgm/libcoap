@@ -431,6 +431,7 @@ coap_resource_proxy_uri_init2(coap_method_handler_t handler,
       }
     }
     r->flags = flags & ~COAP_RESOURCE_FLAGS_RELEASE_URI;
+    r->flags |= COAP_RESOURCE_FLAGS_FORCE_SINGLE_BODY;
   } else {
     coap_log_debug("coap_resource_proxy_uri_init2: no memory left\n");
   }
@@ -464,7 +465,7 @@ coap_resource_reverse_proxy_init(coap_method_handler_t handler, int flags) {
     r->uri_path = coap_new_str_const(coap_rev_proxy_resource_uri,
                                      sizeof(coap_rev_proxy_resource_uri)-1);
     r->flags = flags & ~COAP_RESOURCE_FLAGS_RELEASE_URI;
-    r->flags |= COAP_RESOURCE_HANDLE_WELLKNOWN_CORE;
+    r->flags |= COAP_RESOURCE_HANDLE_WELLKNOWN_CORE | COAP_RESOURCE_FLAGS_FORCE_SINGLE_BODY;
     coap_register_handler(r, COAP_REQUEST_PUT, handler);
     coap_register_handler(r, COAP_REQUEST_GET, handler);
     coap_register_handler(r, COAP_REQUEST_POST, handler);

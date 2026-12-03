@@ -818,6 +818,8 @@ coap_new_context(const coap_address_t *listen_addr) {
   c->max_async_per_session = COAP_ASYNC_MAX_SESSION;
 #endif /* COAP_ASYNC_SUPPORT */
 
+  c->block_mode = COAP_BLOCK_USE_LIBCOAP;
+
 #if defined(WITH_LWIP)
 #if NO_SYS == 0
   if (sys_sem_new(&c->coap_io_timeout_sem, 0) != ERR_OK)
@@ -4287,7 +4289,7 @@ handle_request(coap_context_t *context, coap_session_t *session, coap_pdu_t *pdu
 
     if (observe ||
         resource->flags & COAP_RESOURCE_FLAGS_FORCE_SINGLE_BODY)
-      session->block_mode |= COAP_BLOCK_SINGLE_BODY;
+      session->block_mode |= COAP_BLOCK_USE_LIBCOAP | COAP_BLOCK_SINGLE_BODY;
     if (coap_handle_request_put_block(context, session, pdu, response,
                                       resource, observe,
                                       &added_block, &free_lg_srcv)) {

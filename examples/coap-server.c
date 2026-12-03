@@ -2938,7 +2938,6 @@ main(int argc, char **argv) {
         fprintf(stderr, "Reverse Proxy error specifying upstream address\n");
         goto failed;
       }
-      block_mode |= COAP_BLOCK_SINGLE_BODY;
 #endif /* COAP_PROXY_SUPPORT */
       break;
     case 'g' :
@@ -3028,7 +3027,6 @@ main(int argc, char **argv) {
         fprintf(stderr, "error specifying proxy address or host names\n");
         goto failed;
       }
-      block_mode |= COAP_BLOCK_SINGLE_BODY;
 #endif /* COAP_PROXY_SUPPORT */
       break;
     case 'q':
