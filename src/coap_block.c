@@ -1789,6 +1789,22 @@ send_it:
 }
 #endif /* COAP_Q_BLOCK_SUPPORT */
 
+static int
+lg_crcv_timed_out(coap_tick_t last_used, coap_tick_t now,
+                  coap_tick_t timeout) {
+  coap_tick_t elapsed = now - last_used;
+
+  if (elapsed > (coap_tick_t)-1 / 2) {
+    /* A callback can update last_used after the I/O loop samples now.
+     * On a short clock, a receive idle for half a cycle looks the same. */
+    if (sizeof(coap_tick_t) >= sizeof(uint64_t))
+      return 0;
+    coap_ticks(&now);
+    elapsed = now - last_used;
+  }
+  return elapsed >= timeout;
+}
+
 /*
  * return 1 if there is a future expire time, else 0.
  * update tim_rem with remaining value if return is 1.
@@ -1842,18 +1858,19 @@ coap_block_check_lg_crcv_timeouts(coap_session_t *session, coap_tick_t now,
 #endif /* COAP_Q_BLOCK_SUPPORT */
     /* Used for Block2 and Q-Block2 */
 check_expire:
-    if (!lg_crcv->observe_set && lg_crcv->last_used &&
-        lg_crcv->last_used + partial_timeout <= now) {
+    if (lg_crcv->observe_set)
+      continue;
+    if (lg_crcv_timed_out(lg_crcv->last_used, now, partial_timeout)) {
 #if COAP_Q_BLOCK_SUPPORT
 expire:
 #endif /* COAP_Q_BLOCK_SUPPORT */
       /* Expire this entry */
       LL_DELETE(session->lg_crcv, lg_crcv);
       coap_block_delete_lg_crcv(session, lg_crcv);
-    } else if (!lg_crcv->observe_set && lg_crcv->last_used) {
-      /* Delay until the lg_crcv needs to expire */
-      if (*tim_rem > lg_crcv->last_used + partial_timeout - now) {
-        *tim_rem = lg_crcv->last_used + partial_timeout - now;
+    } else {
+      coap_tick_t remaining = lg_crcv->last_used + partial_timeout - now;
+      if (remaining < *tim_rem) {
+        *tim_rem = remaining;
         ret = 1;
       }
     }
