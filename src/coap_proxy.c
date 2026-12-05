@@ -1103,6 +1103,7 @@ coap_proxy_forward_request_lkd(coap_session_t *session,
     proxy_req->incoming = session;
     proxy_req->cache_key = cache_key;
     proxy_req->proxy_cache = proxy_cache;
+    proxy_req->mid = COAP_INVALID_MID;
 
     coap_proxy_log_entry(proxy_req->incoming, proxy_req->pdu, proxy_req->token_used,  "add");
   }
@@ -1866,7 +1867,8 @@ coap_delete_proxy_subscriber(coap_session_t *session, coap_bin_const_t *token,
           tmp.length = proxy_req->token_used->length;
           coap_cancel_observe_lkd(proxy_entry->ongoing, &tmp, COAP_MESSAGE_CON);
         }
-        coap_proxy_del_req(proxy_entry, proxy_req);
+        if (match)
+          coap_proxy_del_req(proxy_entry, proxy_req);
       }
     }
   }
