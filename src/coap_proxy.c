@@ -1134,6 +1134,7 @@ coap_proxy_forward_request_lkd(coap_session_t *session,
   /* Need to create the ongoing request pdu entry */
   proxy_type = coap_proxy_map_type(server_list->type);
   if (proxy_type & COAP_PROXY_BIT_STRIP) {
+    coap_proxy_req_t *ptmp;
     /*
      * Need to replace Proxy-Uri with Uri-Host (and Uri-Port)
      * and strip out Proxy-Scheme.
@@ -1146,6 +1147,14 @@ coap_proxy_forward_request_lkd(coap_session_t *session,
                         coap_new_message_id_lkd(proxy_entry->ongoing),
                         coap_session_max_pdu_size_lkd(proxy_entry->ongoing));
     if (!pdu) {
+      goto failed;
+    }
+    /* Check proxy_req was not deleted while waiting during coap_pdu_init() */
+    LL_FOREACH(proxy_entry->proxy_req, ptmp) {
+      if (ptmp == proxy_req)
+        break;
+    }
+    if (!ptmp) {
       goto failed;
     }
 
