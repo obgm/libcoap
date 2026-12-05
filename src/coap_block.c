@@ -582,7 +582,7 @@ coap_cancel_observe_lkd(coap_session_t *session, coap_binary_t *token,
   }
 
   LL_FOREACH_SAFE(session->lg_crcv, lg_crcv, q) {
-    if (lg_crcv->observe_set) {
+    if (lg_crcv->observe_set && COAP_PDU_IS_REQUEST(lg_crcv->sent_pdu)) {
       if ((!token && !lg_crcv->app_token->length) || (token &&
                                                       coap_binary_equal(token, lg_crcv->app_token))) {
         uint8_t buf[8];
