@@ -4305,6 +4305,9 @@ handle_request(coap_context_t *context, coap_session_t *session, coap_pdu_t *pdu
 #endif /* COAP_Q_BLOCK_SUPPORT */
       goto skip_handler;
     }
+    /* pdu options may have been updated */
+    if (observe)
+      observe = coap_check_option(pdu, COAP_OPTION_OBSERVE, &opt_iter);
   }
 
   if (observe) {
