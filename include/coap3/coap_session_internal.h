@@ -279,6 +279,8 @@ struct coap_session_t {
 #endif /* COAP_CLIENT_SUPPORT */
 #if COAP_PROXY_SUPPORT
   coap_proxy_entry_t *proxy_entry; /**< Pointer to upstream server */
+  uint64_t proxy_entry_id;    /**< proxy_entry->proxy_entry_id when proxy_entry
+                                   was set; detects entry list shifts */
   coap_proxy_server_list_t *server_list; /**< Used for proxy internal session */
 #endif /* COAP_PROXY_SUPPORT */
   uint64_t rl_ticks_per_packet;   /**< If not 0, rate limit NON to ticks per packet */
