@@ -433,7 +433,9 @@ hnd_get_fetch_time(coap_resource_t *resource,
   coap_pdu_code_t code = coap_pdu_get_code(request);
   size_t size;
   const uint8_t *data;
-  coap_str_const_t *ticks = coap_make_str_const("ticks");
+  /* Not coap_make_str_const(): its static ring is shared between threads */
+  static const coap_str_const_t ticks_const = { 5, (const uint8_t *)"ticks" };
+  const coap_str_const_t *ticks = &ticks_const;
 
   if (my_clock_base) {
 
