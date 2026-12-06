@@ -69,6 +69,9 @@ struct coap_proxy_entry_t {
                                        is ignored if there are any active
                                        upstream Observe requests */
   coap_tick_t last_used;      /**< Last time entry was used */
+  uint64_t proxy_entry_id;    /**< Unique id of this entry, matched against
+                                   coap_session_t::proxy_entry_id to detect
+                                   stale (shifted) cached entry pointers */
 };
 
 typedef enum {
