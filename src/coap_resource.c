@@ -707,7 +707,9 @@ coap_delete_resource_lkd(coap_resource_t *resource) {
       }
     }
     resource->ref--;
-    return 1;
+    if (resource->ref || !resource->delete_pending)
+      return 1;
+    /* Last reference of a resource already deleted by the application */
   }
   if (context && context->context_going_away) {
     deleting = COAP_DELETING_RESOURCE_ON_EXIT;
