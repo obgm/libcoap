@@ -679,7 +679,7 @@ coap_delete_resource_lkd(coap_resource_t *resource) {
   context = resource->context;
   coap_lock_check_locked();
 
-  if (resource->ref) {
+  if (resource->ref > 1) {
     if (!resource->delete_pending && context && !resource->is_unknown &&
         !resource->is_proxy_uri) {
       /*
@@ -703,14 +703,17 @@ coap_delete_resource_lkd(coap_resource_t *resource) {
         resource->uri_path = pseudo;
         RESOURCES_ADD(context->resources, resource);
         resource->delete_pending = 1;
+        resource->ref--;
         return 1;
       }
     }
-    resource->ref--;
-    if (resource->ref || !resource->delete_pending)
-      return 1;
-    /* Last reference of a resource already deleted by the application */
   }
+
+  if (resource->ref) {
+    resource->ref--;
+    return 1;
+  }
+
   if (context && context->context_going_away) {
     deleting = COAP_DELETING_RESOURCE_ON_EXIT;
   } else {
@@ -747,17 +750,6 @@ coap_delete_resource_lkd(coap_resource_t *resource) {
   coap_free_resource(resource, deleting);
 
   return 1;
-}
-
-int
-coap_resource_release_lkd(coap_resource_t *resource) {
-  if (resource->ref) {
-    resource->ref--;
-    if (resource->ref == 0 && resource->delete_pending)
-      return coap_delete_resource_lkd(resource);
-    return 1;
-  }
-  return coap_delete_resource_lkd(resource);
 }
 
 void

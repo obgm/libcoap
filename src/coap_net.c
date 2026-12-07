@@ -4381,10 +4381,12 @@ handle_request(coap_context_t *context, coap_session_t *session, coap_pdu_t *pdu
                                  /* context is being freed off */
                                  goto finish);
     } else {
+      coap_resource_reference_lkd(resource);
       coap_lock_specific_callback_release(&resource->lock,
                                           h(resource, session, pdu, query, response),
                                           /* context is being freed off */
-                                          goto finish);
+                                          coap_resource_release_lkd(resource); goto finish);
+      coap_resource_release_lkd(resource);
     }
   }
 

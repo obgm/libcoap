@@ -1031,12 +1031,14 @@ coap_op_dyn_resource_load_disk(coap_context_t *ctx) {
                                    /* context is being freed off */
                                    goto fail);
       } else {
+        coap_resource_reference_lkd(r);
         coap_lock_specific_callback_release(&r->lock,
                                             r->handler[request->code-1](r,
                                                 session, request,
                                                 query, response),
                                             /* context is being freed off */
-                                            goto fail);
+                                            coap_resource_release_lkd(r); goto fail);
+        coap_resource_release_lkd(r);
       }
       coap_delete_string(query);
       query = NULL;
