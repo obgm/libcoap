@@ -168,7 +168,7 @@ int coap_delete_resource_lkd(coap_resource_t *resource);
  * @return         @c 1 if the resource was found (and released),
  *                 @c 0 otherwise.
  */
-#define coap_resource_release_lkd(resource) coap_delete_resource_lkd(resource)
+int coap_resource_release_lkd(coap_resource_t *resource);
 
 /**
  * Deletes all resources from given @p context and frees their storage.
