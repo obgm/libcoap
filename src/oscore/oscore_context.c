@@ -54,6 +54,11 @@
 
 static int oscore_context_release_recipients(oscore_ctx_t *osc_ctx);
 
+static coap_str_const_t coap_str_const_sekey = COAP_DEFINE_STR_CONST("SEKey");
+static coap_str_const_t coap_str_const_key = COAP_DEFINE_STR_CONST("Key");
+static coap_str_const_t coap_str_const_iv = COAP_DEFINE_STR_CONST("IV");
+static coap_str_const_t coap_str_const_bad = COAP_DEFINE_STR_CONST("BAD");
+
 static size_t
 compose_info(uint8_t *buffer,
              size_t buf_size,
@@ -719,7 +724,7 @@ oscore_update_ctx(oscore_ctx_t *osc_ctx, coap_bin_const_t *id_context) {
                        osc_ctx->master_secret,
                        osc_ctx->aead_alg,
                        osc_ctx->sender_context->sender_id,
-                       coap_make_str_const("Key"),
+                       &coap_str_const_key,
                        cose_key_len(osc_ctx->aead_alg));
   if (!osc_ctx->sender_context->sender_key)
     osc_ctx->sender_context->sender_key = temp;
@@ -732,7 +737,7 @@ oscore_update_ctx(oscore_ctx_t *osc_ctx, coap_bin_const_t *id_context) {
                        osc_ctx->master_secret,
                        osc_ctx->aead_alg,
                        osc_ctx->recipient_chain->recipient_id,
-                       coap_make_str_const("Key"),
+                       &coap_str_const_key,
                        cose_key_len(osc_ctx->aead_alg));
   if (!osc_ctx->recipient_chain->recipient_key)
     osc_ctx->recipient_chain->recipient_key = temp;
@@ -744,7 +749,7 @@ oscore_update_ctx(oscore_ctx_t *osc_ctx, coap_bin_const_t *id_context) {
                                         osc_ctx->master_secret,
                                         osc_ctx->aead_alg,
                                         NULL,
-                                        coap_make_str_const("IV"),
+                                        &coap_str_const_iv,
                                         cose_nonce_len(osc_ctx->aead_alg));
   if (!osc_ctx->common_iv)
     osc_ctx->common_iv = temp;
@@ -759,7 +764,7 @@ oscore_update_ctx(oscore_ctx_t *osc_ctx, coap_bin_const_t *id_context) {
                        osc_ctx->master_secret,
                        osc_ctx->alg_group_enc,
                        NULL,
-                       coap_make_str_const("SEKey"),
+                       &coap_str_const_sekey,
                        cose_key_len(osc_ctx->alg_group_enc));
   if (!osc_ctx->sign_enc_key)
     osc_ctx->sign_enc_key = temp;
@@ -816,7 +821,7 @@ oscore_duplicate_ctx(coap_context_t *c_context,
                                               osc_ctx->master_secret,
                                               osc_ctx->aead_alg,
                                               sender_id,
-                                              coap_make_str_const("Key"),
+                                              &coap_str_const_key,
                                               cose_key_len(osc_ctx->aead_alg));
     if (!sender_ctx->sender_key)
       goto error;
@@ -827,7 +832,7 @@ oscore_duplicate_ctx(coap_context_t *c_context,
                                           osc_ctx->master_secret,
                                           osc_ctx->aead_alg,
                                           NULL,
-                                          coap_make_str_const("IV"),
+                                          &coap_str_const_iv,
                                           cose_nonce_len(osc_ctx->aead_alg));
     if (!osc_ctx->common_iv)
       goto error;
@@ -840,7 +845,7 @@ oscore_duplicate_ctx(coap_context_t *c_context,
                          osc_ctx->master_secret,
                          osc_ctx->alg_group_enc,
                          NULL,
-                         coap_make_str_const("SEKey"),
+                         &coap_str_const_sekey,
                          cose_key_len(osc_ctx->alg_group_enc));
     if (!osc_ctx->sign_enc_key)
       goto error;
@@ -923,7 +928,7 @@ oscore_derive_ctx_from_conf(coap_oscore_conf_t *oscore_conf) {
                                                 osc_ctx->master_secret,
                                                 osc_ctx->aead_alg,
                                                 oscore_conf->sender->sender_id,
-                                                coap_make_str_const("BAD"),
+                                                &coap_str_const_bad,
                                                 cose_key_len(osc_ctx->aead_alg));
     else
       sender_ctx->sender_key = oscore_build_key(osc_ctx,
@@ -931,7 +936,7 @@ oscore_derive_ctx_from_conf(coap_oscore_conf_t *oscore_conf) {
                                                 osc_ctx->master_secret,
                                                 osc_ctx->aead_alg,
                                                 oscore_conf->sender->sender_id,
-                                                coap_make_str_const("Key"),
+                                                &coap_str_const_key,
                                                 cose_key_len(osc_ctx->aead_alg));
     if (!sender_ctx->sender_key)
       goto error;
@@ -942,7 +947,7 @@ oscore_derive_ctx_from_conf(coap_oscore_conf_t *oscore_conf) {
                                           osc_ctx->master_secret,
                                           osc_ctx->aead_alg,
                                           NULL,
-                                          coap_make_str_const("IV"),
+                                          &coap_str_const_iv,
                                           cose_nonce_len(osc_ctx->aead_alg));
     if (!osc_ctx->common_iv)
       goto error;
@@ -970,7 +975,7 @@ oscore_derive_ctx_from_conf(coap_oscore_conf_t *oscore_conf) {
                            osc_ctx->master_secret,
                            osc_ctx->alg_group_enc,
                            NULL,
-                           coap_make_str_const("SEKey"),
+                           &coap_str_const_sekey,
                            cose_key_len(osc_ctx->alg_group_enc));
       if (!osc_ctx->sign_enc_key)
         goto error;
@@ -1109,7 +1114,7 @@ oscore_add_recipient(oscore_ctx_t *osc_ctx, coap_oscore_rcp_conf_t *rcp_conf,
                                                 osc_ctx->master_secret,
                                                 osc_ctx->aead_alg,
                                                 rcp_conf->recipient_id,
-                                                coap_make_str_const("BAD"),
+                                                &coap_str_const_bad,
                                                 cose_key_len(osc_ctx->aead_alg));
     else
       rcp_ctx->recipient_key = oscore_build_key(osc_ctx,
@@ -1117,7 +1122,7 @@ oscore_add_recipient(oscore_ctx_t *osc_ctx, coap_oscore_rcp_conf_t *rcp_conf,
                                                 osc_ctx->master_secret,
                                                 osc_ctx->aead_alg,
                                                 rcp_conf->recipient_id,
-                                                coap_make_str_const("Key"),
+                                                &coap_str_const_key,
                                                 cose_key_len(osc_ctx->aead_alg));
     if (!rcp_ctx->recipient_key) {
       goto free_rcp_conf;
@@ -1227,7 +1232,7 @@ oscore_add_recipient(oscore_ctx_t *osc_ctx, coap_oscore_rcp_conf_t *rcp_conf,
                            (coap_bin_const_t *)ikm,
                            osc_ctx->aead_alg,
                            rcp_ctx->recipient_id,
-                           coap_make_str_const("Key"),
+                           &coap_str_const_key,
                            cose_key_len(osc_ctx->aead_alg));
       if (!rcp_ctx->pw_rem_recipient_key)
         goto fail;
@@ -1251,7 +1256,7 @@ oscore_add_recipient(oscore_ctx_t *osc_ctx, coap_oscore_rcp_conf_t *rcp_conf,
                            (coap_bin_const_t *)ikm,
                            osc_ctx->aead_alg,
                            snd_ctx->sender_id,
-                           coap_make_str_const("Key"),
+                           &coap_str_const_key,
                            cose_key_len(osc_ctx->aead_alg));
       coap_delete_binary(ikm);
       coap_delete_bin_const(shared_secret);

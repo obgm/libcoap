@@ -3179,10 +3179,13 @@ coap_parse_oscore_rcp_conf_mem(coap_bin_const_t conf_mem) {
     for (i = 0; i < sizeof(oscore_rcp_config) / sizeof(oscore_rcp_config[0]); i++) {
       if (coap_string_equal(&oscore_rcp_config[i].str_keyword, &keyword) != 0 &&
           value.encoding & oscore_rcp_config[i].encoding) {
-        if (coap_string_equal(coap_make_str_const("last_seq"), &keyword)) {
+        static coap_str_const_t coap_str_const_last_seq = COAP_DEFINE_STR_CONST("last_seq");
+        static coap_str_const_t coap_str_const_sliding_window = COAP_DEFINE_STR_CONST("sliding_window");
+
+        if (coap_string_equal(&coap_str_const_last_seq, &keyword)) {
           rcp_conf->last_seq = value.u.value_int64;
           rcp_conf->window_initialized = 1;
-        } else if (coap_string_equal(coap_make_str_const("sliding_window"), &keyword)) {
+        } else if (coap_string_equal(&coap_str_const_sliding_window, &keyword)) {
           rcp_conf->sliding_window = value.u.value_int64;
           rcp_conf->window_initialized = 1;
         } else {
@@ -3358,7 +3361,10 @@ coap_parse_oscore_conf_mem(coap_str_const_t conf_mem) {
     for (i = 0; i < sizeof(oscore_config) / sizeof(oscore_config[0]); i++) {
       if (coap_string_equal(&oscore_config[i].str_keyword, &keyword) != 0 &&
           value.encoding & oscore_config[i].encoding) {
-        if (coap_string_equal(coap_make_str_const("sender_id"), &keyword)) {
+        static coap_str_const_t coap_str_const_sender_id = COAP_DEFINE_STR_CONST("sender_id");
+        static coap_str_const_t coap_str_const_recipient_id = COAP_DEFINE_STR_CONST("recipient_id");
+
+        if (coap_string_equal(&coap_str_const_sender_id, &keyword)) {
           if (value.u.value_bin->length > 7) {
             coap_log_warn("oscore_conf: Maximum size of sender_id is 7 bytes\n");
             goto error_free_value;
@@ -3373,7 +3379,7 @@ coap_parse_oscore_conf_mem(coap_str_const_t conf_mem) {
 
           memset(oscore_conf->sender, 0, sizeof(coap_oscore_snd_conf_t));
           oscore_conf->sender->sender_id = value.u.value_bin;
-        } else if (coap_string_equal(coap_make_str_const("recipient_id"), &keyword)) {
+        } else if (coap_string_equal(&coap_str_const_recipient_id, &keyword)) {
           coap_oscore_rcp_conf_t *rcp_conf;
 
           if (value.u.value_bin->length > 7) {

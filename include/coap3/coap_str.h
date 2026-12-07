@@ -51,6 +51,8 @@ typedef struct coap_str_const_t {
 
 #define COAP_SET_STR(st,l,v) { (st)->length = (l), (st)->s = (v); }
 
+#define COAP_DEFINE_STR_CONST(text) { sizeof(text)-1, (const uint8_t *)text };
+
 /**
  * CoAP binary data definition
  */
@@ -194,7 +196,7 @@ void coap_delete_bin_const(coap_bin_const_t *binary);
  * @return       A pointer to one of two static variables containing the
  *               coap_str_const_t * result
  */
-coap_str_const_t *coap_make_str_const(const char *string);
+COAP_API coap_str_const_t *coap_make_str_const(const char *string);
 
 /**
  * Compares the two strings for equality

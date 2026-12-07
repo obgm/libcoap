@@ -182,6 +182,7 @@ hnd_get_time(coap_resource_t *resource, coap_session_t *session,
   time_t now;
   (void)resource;
   (void)session;
+  static coap_str_const_t coap_str_const_secs = COAP_DEFINE_STR_CONST("secs");
 
   /* ... Additional analysis code for resource, request pdu etc.  ... */
 
@@ -191,7 +192,7 @@ hnd_get_time(coap_resource_t *resource, coap_session_t *session,
 
   now = time(NULL);
 
-  if (query != NULL && coap_string_equal(query, coap_make_str_const("secs"))) {
+  if (query != NULL && coap_string_equal(query, &coap_str_const_secs)) {
     /* Output secs since Jan 1 1970 */
     len = snprintf((char *)buf, sizeof(buf), "%lu", now);
   } else {
@@ -230,6 +231,7 @@ hnd_get_generic(coap_resource_t *resource, coap_session_t *session,
                 const coap_pdu_t *request, const coap_string_t *query,
                 coap_pdu_t *response) {
   coap_str_const_t *uri_path = coap_resource_get_uri_path(resource);
+  static coap_str_const_t coap_str_const_time = COAP_DEFINE_STR_CONST("time");
 
   if (!uri_path) {
     /* Unexpected Failure */
@@ -238,7 +240,7 @@ hnd_get_generic(coap_resource_t *resource, coap_session_t *session,
   }
 
   /* Is this the "time" resource" ? */
-  if (coap_string_equal(uri_path, coap_make_str_const("time"))) {
+  if (coap_string_equal(uri_path, &coap_str_const_time)) {
     hnd_get_time(resource, session, request, query, response);
     return;
   }
@@ -254,9 +256,10 @@ hnd_get_generic(coap_resource_t *resource, coap_session_t *session,
 static void
 init_resources(coap_context_t *ctx) {
   coap_resource_t *r;
+  static coap_str_const_t coap_str_const_time = COAP_DEFINE_STR_CONST("time");
 
   /* Create a resource to return return or update time */
-  r = coap_resource_init(coap_make_str_const("time"),
+  r = coap_resource_init(&coap_str_const_time,
                          COAP_RESOURCE_FLAGS_NOTIFY_CON);
 
   /* We are using a generic GET handler here */

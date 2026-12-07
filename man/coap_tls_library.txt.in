@@ -177,7 +177,7 @@ setup_server_context_pki(const char *public_cert_file,
   coap_address_t listen_addr;
   coap_dtls_pki_t dtls_pki;
   coap_context_t *context;
-  coap_str_const_t *engine_conf = coap_make_str_const(ENGINE_CONFIG);
+  coap_str_const_t engine_conf = COAP_DEFINE_STR_CONST(ENGINE_CONFIG);
 
   /* See coap_supported(3) */
   if (!coap_dtls_is_supported())
@@ -195,7 +195,7 @@ setup_server_context_pki(const char *public_cert_file,
    * coap_set_log_level(COAP_LOG_DEBUG);
    * coap_set_dtls_log_level(COAP_LOG_DEBUG);
    */
-  if (!coap_tls_engine_configure(engine_conf))
+  if (!coap_tls_engine_configure(&engine_conf))
     return NULL;
 
   memset(&dtls_pki, 0, sizeof(dtls_pki));

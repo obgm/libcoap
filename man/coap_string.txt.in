@@ -23,6 +23,7 @@ coap_delete_bin_const,
 coap_make_str_const,
 coap_string_equal,
 coap_binary_equal
+COAP_DEFINE_STR_CONST,
 - Work with CoAP string functions
 
 SYNOPSIS
@@ -52,6 +53,8 @@ SYNOPSIS
 *void coap_delete_bin_const(coap_bin_const_t *_binary_);*
 
 *int coap_binary_equal(coap_binary_t *_binary1_, coap_binary_t *_binary2_);*
+
+*coap_str_const_t COAP_DEFINE_STR_CONST(const char *_string_);*
 
 For specific (D)TLS library support, link with
 *-lcoap-@LIBCOAP_API_VERSION@-notls*, *-lcoap-@LIBCOAP_API_VERSION@-gnutls*,
@@ -136,6 +139,9 @@ uses a static coap_str_const_t for use in different function calls. There are
 two static entries that are cycled through so that a single function call can
 call *coap_make_str_const*() twice.
 
+*WARNING:* This function is not thread-safe. Consider using *COAP_DEFINE_STR_CONST*()
+to build the appropriate coap_str_const_t variable to use.
+
 *Function: coap_string_equal()*
 
 The *coap_string_equal*() function is used to compare two different string
@@ -184,6 +190,9 @@ coap_str_const_t or NULL if there was a failure.
 
 *coap_make_str_const*() returns a pointer to a structure in
 static memory that has a pointer to the provided string.
+
+*COAP_DEFINE_STR_CONST*() returns a coap_str_const_t built locally with
+the provided string.
 
 *coap_new_binary*() returns a pointer to an allocated
 coap_binary_t or NULL if there was a failure.

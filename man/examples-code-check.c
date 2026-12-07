@@ -104,6 +104,7 @@ const char *define_list[] = {
   "coap_lock_specific_lock(",
   "coap_lock_specific_unlock(",
   "coap_lock_specific_callback_release(",
+  "COAP_DEFINE_STR_CONST(",
 };
 
 /* xxx *function */
@@ -511,7 +512,7 @@ main(int argc, char *argv[]) {
 #endif /* ! WIN32 && ! __MINGW32__ */
 
   while ((pdir_ent = readdir(pdir)) != NULL) {
-    if (!strncmp(pdir_ent->d_name, "coap_", sizeof("coap_")-1) &&
+    if (!strncasecmp(pdir_ent->d_name, "coap_", sizeof("coap_")-1) &&
         strstr(pdir_ent->d_name, ".txt.in")) {
       FILE  *fp;
       int skip = 1;
@@ -733,7 +734,7 @@ main(int argc, char *argv[]) {
         }
 
         if (in_return) {
-          cp = strstr(buffer, "*coap_");
+          cp = strcasestr(buffer, "*coap_");
           while (cp) {
             char *ecp = strchr(cp+1, '*');
 

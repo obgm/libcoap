@@ -343,6 +343,7 @@ parse_param(const uint8_t *search,
 static void
 add_source_address(coap_resource_t *resource,
                    const coap_address_t *peer) {
+  static coap_str_const_t coap_str_const_a = COAP_DEFINE_STR_CONST("A");
 #define BUFSIZE 64
   char *buf;
   size_t n = 1;
@@ -357,7 +358,7 @@ add_source_address(coap_resource_t *resource,
     attr_val.s = (const uint8_t *)buf;
     attr_val.length = n;
     coap_add_attr(resource,
-                  coap_make_str_const("A"),
+                  &coap_str_const_a,
                   &attr_val,
                   0);
   }
@@ -479,6 +480,8 @@ hnd_post_rd(coap_resource_t *resource COAP_UNUSED,
   coap_register_request_handler(r, COAP_REQUEST_DELETE, hnd_delete_resource);
 
   if (ins.s) {
+    static coap_str_const_t coap_str_const_ins = COAP_DEFINE_STR_CONST("ins");
+
     buf = (unsigned char *)coap_malloc(ins.length + 2);
     if (buf) {
       /* add missing quotes */
@@ -488,7 +491,7 @@ hnd_post_rd(coap_resource_t *resource COAP_UNUSED,
       attr_val.s = buf;
       attr_val.length = ins.length + 2;
       coap_add_attr(r,
-                    coap_make_str_const("ins"),
+                    &coap_str_const_ins,
                     &attr_val,
                     0);
       coap_free(buf);
@@ -496,6 +499,8 @@ hnd_post_rd(coap_resource_t *resource COAP_UNUSED,
   }
 
   if (rt.s) {
+    static coap_str_const_t coap_str_const_rt = COAP_DEFINE_STR_CONST("rt");
+
     buf = (unsigned char *)coap_malloc(rt.length + 2);
     if (buf) {
       /* add missing quotes */
@@ -505,7 +510,7 @@ hnd_post_rd(coap_resource_t *resource COAP_UNUSED,
       attr_val.s = buf;
       attr_val.length = rt.length + 2;
       coap_add_attr(r,
-                    coap_make_str_const("rt"),
+                    &coap_str_const_rt,
                     &attr_val,
                     0);
       coap_free(buf);
