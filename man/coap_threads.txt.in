@@ -222,7 +222,7 @@ hnd_get_fetch_time(coap_resource_t *resource,
   coap_pdu_code_t code = coap_pdu_get_code(request);
   size_t size;
   const uint8_t *data;
-  coap_str_const_t *ticks = coap_make_str_const("ticks");
+  coap_str_const_t ticks = COAP_DEFINE_STR_CONST("ticks");
 
   if (my_clock_base) {
 
@@ -234,11 +234,11 @@ hnd_get_fetch_time(coap_resource_t *resource,
     (void)coap_get_data(request, &size, &data);
 
     if (code == COAP_REQUEST_CODE_GET && query != NULL &&
-        coap_string_equal(query, ticks)) {
+        coap_string_equal(query, &ticks)) {
       /* parameter is in query, output ticks */
       len = snprintf((char *)buf, sizeof(buf), "%" PRIi64, (int64_t)now);
-    } else if (code == COAP_REQUEST_CODE_FETCH && size == ticks->length &&
-               memcmp(data, ticks->s, ticks->length) == 0) {
+    } else if (code == COAP_REQUEST_CODE_FETCH && size == ticks.length &&
+               memcmp(data, ticks.s, ticks.length) == 0) {
       /* parameter is in data, output ticks */
       len = snprintf((char *)buf, sizeof(buf), "%" PRIi64, (int64_t)now);
     } else {      /* output human-readable time */
@@ -285,17 +285,26 @@ do_time_observe_code(void *arg) {
 static void
 init_resources(coap_context_t *ctx) {
   coap_resource_t *r;
+  static coap_str_const_t coap_str_const_time = COAP_DEFINE_STR_CONST("time");
+  static coap_str_const_t coap_str_const_ct = COAP_DEFINE_STR_CONST("ct");
+  static coap_str_const_t coap_str_const_title = COAP_DEFINE_STR_CONST("title");
+  static coap_str_const_t coap_str_const_rt = COAP_DEFINE_STR_CONST("rt");
+  static coap_str_const_t coap_str_const_if = COAP_DEFINE_STR_CONST("if");
+  static coap_str_const_t coap_str_const_0 = COAP_DEFINE_STR_CONST("0");
+  static coap_str_const_t coap_str_const_clock = COAP_DEFINE_STR_CONST("clock");
+  static coap_str_const_t coap_str_const_ticks = COAP_DEFINE_STR_CONST("ticks");
+  static coap_str_const_t coap_str_const_internal_clock = COAP_DEFINE_STR_CONST("Internal Clock");
 
   my_clock_base = time(NULL);
-  r = coap_resource_init(coap_make_str_const("time"), 0);
+  r = coap_resource_init(&coap_str_const_time, 0);
   coap_register_request_handler(r, COAP_REQUEST_GET, hnd_get_fetch_time);
   coap_register_request_handler(r, COAP_REQUEST_FETCH, hnd_get_fetch_time);
   coap_resource_set_get_observable(r, 1);
 
-  coap_add_attr(r, coap_make_str_const("ct"), coap_make_str_const("0"), 0);
-  coap_add_attr(r, coap_make_str_const("title"), coap_make_str_const("\"Internal Clock\""), 0);
-  coap_add_attr(r, coap_make_str_const("rt"), coap_make_str_const("\"ticks\""), 0);
-  coap_add_attr(r, coap_make_str_const("if"), coap_make_str_const("\"clock\""), 0);
+  coap_add_attr(r, &coap_str_const_ct, &coap_str_const_0, 0);
+  coap_add_attr(r, &coap_str_const_title, &coap_str_const_internal_clock, 0);
+  coap_add_attr(r, &coap_str_const_rt, &coap_str_const_ticks, 0);
+  coap_add_attr(r, &coap_str_const_if, &coap_str_const_clock, 0);
 
   coap_add_resource(ctx, r);
   time_resource = r;

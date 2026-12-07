@@ -776,6 +776,8 @@ init_resources(coap_context_t *ctx) {
   coap_register_proxy_response_handler(ctx, proxy_response_handler);
   if (proxy_add_resource) {
     coap_str_const_t uri;
+    static coap_str_const_t coap_str_const_title = COAP_DEFINE_STR_CONST("title");
+    static coap_str_const_t coap_str_const_dyn_proxy = COAP_DEFINE_STR_CONST("Register DYN Proxy");
 
     if (!(forward_dynamic_proxy.type & COAP_PROXY_FWD_DYNAMIC)) {
       return;
@@ -790,7 +792,7 @@ init_resources(coap_context_t *ctx) {
     if (!r) {
       return;
     }
-    coap_add_attr(r, coap_make_str_const("title"), coap_make_str_const("\"Register DYN Proxy\""), 0);
+    coap_add_attr(r, &coap_str_const_title, &coap_str_const_dyn_proxy, 0);
     coap_register_request_handler(r, COAP_REQUEST_PUT, hnd_put_dyn_register);
     coap_add_resource(ctx, r);
   }

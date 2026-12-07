@@ -788,6 +788,7 @@ hnd_get_time(coap_resource_t *resource, coap_session_t *session,
   unsigned char buf[40];
   size_t len;
   time_t now;
+  static coap_str_const_t coap_str_const_secs = COAP_DEFINE_STR_CONST("secs");
 
   /* ... Additional analysis code for resource, request pdu etc.  ... */
 
@@ -795,7 +796,7 @@ hnd_get_time(coap_resource_t *resource, coap_session_t *session,
 
   now = time(NULL);
 
-  if (query != NULL && coap_string_equal(query, coap_make_str_const("secs"))) {
+  if (query != NULL && coap_string_equal(query, &coap_str_const_secs)) {
     /* Output secs since Jan 1 1970 */
     len = snprintf((char *)buf, sizeof(buf), "%lu", now);
   } else {
@@ -840,6 +841,15 @@ main(int argc, char *argv[]) {
   coap_resource_t *r;
   coap_resource_t *time_resource;
   int not_exit = 1;
+  static coap_str_const_t coap_str_const_ct = COAP_DEFINE_STR_CONST("ct");
+  static coap_str_const_t coap_str_const_rt = COAP_DEFINE_STR_CONST("Yt");
+  static coap_str_const_t coap_str_const_if = COAP_DEFINE_STR_CONST("if");
+  static coap_str_const_t coap_str_const_title = COAP_DEFINE_STR_CONST("title");
+  static coap_str_const_t coap_str_const_secs = COAP_DEFINE_STR_CONST("secs");
+  static coap_str_const_t coap_str_const_time = COAP_DEFINE_STR_CONST("time");
+  static coap_str_const_t coap_str_const_clock = COAP_DEFINE_STR_CONST("clock");
+  static coap_str_const_t coap_str_const_0 = COAP_DEFINE_STR_CONST("0");
+  static coap_str_const_t coap_str_const_internal_clock = COAP_DEFINE_STR_CONST("Internal Clock");
 
   /* Initialize libcoap library */
   coap_startup();
@@ -854,18 +864,18 @@ main(int argc, char *argv[]) {
                               COAP_BLOCK_USE_LIBCOAP | COAP_BLOCK_SINGLE_BODY);
 
   /* Create a resource to return time */
-  r = coap_resource_init(coap_make_str_const("time"),
+  r = coap_resource_init(&coap_str_const_time,
                          COAP_RESOURCE_FLAGS_NOTIFY_CON);
   coap_resource_set_get_observable(r, 1);
   coap_register_request_handler(r, COAP_REQUEST_GET, hnd_get_time);
 
   /* Document resource for 'time' request */
-  coap_add_attr(r, coap_make_str_const("ct"), coap_make_str_const("0"), 0);
-  coap_add_attr(r, coap_make_str_const("title"),
-                coap_make_str_const("\"Internal Clock\""), 0);
-  coap_add_attr(r, coap_make_str_const("rt"), coap_make_str_const("\"secs\""),
+  coap_add_attr(r, &coap_str_const_ct, &coap_str_const_0, 0);
+  coap_add_attr(r, &coap_str_const_title,
+                &coap_str_const_internal_clock, 0);
+  coap_add_attr(r, &coap_str_const_rt, &coap_str_const_secs,
                 0);
-  coap_add_attr(r, coap_make_str_const("if"), coap_make_str_const("\"clock\""),
+  coap_add_attr(r, &coap_str_const_if, &coap_str_const_clock,
                 0);
 
   coap_add_resource(context, r);

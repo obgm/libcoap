@@ -412,6 +412,7 @@ hnd_get_time(coap_resource_t *resource, coap_session_t *session,
   unsigned char buf[40];
   size_t len;
   time_t now;
+  static coap_str_const_t coap_str_const_secs = COAP_DEFINE_STR_CONST("secs");
 
   /* ... Additional analysis code for resource, request pdu etc.  ... */
 
@@ -419,7 +420,7 @@ hnd_get_time(coap_resource_t *resource, coap_session_t *session,
 
   now = time(NULL);
 
-  if (query != NULL && coap_string_equal(query, coap_make_str_const("secs"))) {
+  if (query != NULL && coap_string_equal(query, &coap_str_const_secs)) {
     /* Output secs since Jan 1 1970 */
     len = snprintf((char *)buf, sizeof(buf), "%lu", now);
   } else {

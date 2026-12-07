@@ -131,20 +131,30 @@ static void
 init_resources(coap_context_t *ctx) {
 
   coap_resource_t *r;
+  static coap_str_const_t coap_str_const_time = COAP_DEFINE_STR_CONST("time");
+  static coap_str_const_t coap_str_const_ct = COAP_DEFINE_STR_CONST("ct");
+  static coap_str_const_t coap_str_const_title = COAP_DEFINE_STR_CONST("title");
+  static coap_str_const_t coap_str_const_rt = COAP_DEFINE_STR_CONST("rt");
+  static coap_str_const_t coap_str_const_if = COAP_DEFINE_STR_CONST("if");
+  static coap_str_const_t coap_str_const_0 = COAP_DEFINE_STR_CONST("0");
+  static coap_str_const_t coap_str_const_clock = COAP_DEFINE_STR_CONST("clock");
+  static coap_str_const_t coap_str_const_secs = COAP_DEFINE_STR_CONST("secs");
+  static coap_str_const_t coap_str_const_internal_clock = COAP_DEFINE_STR_CONST("Internal Clock");
+  static coap_str_const_t coap_str_const_general_info = COAP_DEFINE_STR_CONST("General Info");
 
   /* Create a resource to return general information */
   r = coap_resource_init(NULL, 0);
   coap_register_request_handler(r, COAP_REQUEST_GET, hnd_get_index);
 
   /* Document resource for '.well-known/core' request */
-  coap_add_attr(r, coap_make_str_const("ct"), coap_make_str_const("0"), 0);
-  coap_add_attr(r, coap_make_str_const("title"),
-                coap_make_str_const("\"General Info\""), 0);
+  coap_add_attr(r, &coap_str_const_ct, &coap_str_const_0, 0);
+  coap_add_attr(r, &coap_str_const_title,
+                &coap_str_const_general_info, 0);
 
   coap_add_resource(ctx, r);
 
   /* Create a resource to return return or update time */
-  r = coap_resource_init(coap_make_str_const("time"),
+  r = coap_resource_init(&coap_str_const_time,
                          COAP_RESOURCE_FLAGS_NOTIFY_CON);
   coap_resource_set_get_observable(r, 1);
   coap_register_request_handler(r, COAP_REQUEST_GET, hnd_get_time);
@@ -152,12 +162,12 @@ init_resources(coap_context_t *ctx) {
   coap_register_request_handler(r, COAP_REQUEST_DELETE, hnd_delete_time);
 
   /* Document resource for 'time' request */
-  coap_add_attr(r, coap_make_str_const("ct"), coap_make_str_const("0"), 0);
-  coap_add_attr(r, coap_make_str_const("title"),
-                coap_make_str_const("\"Internal Clock\""), 0);
-  coap_add_attr(r, coap_make_str_const("rt"), coap_make_str_const("\"secs\""),
+  coap_add_attr(r, &coap_str_const_ct, &coap_str_const_0, 0);
+  coap_add_attr(r, &coap_str_const_title,
+                &coap_str_const_internal_clock, 0);
+  coap_add_attr(r, &coap_str_const_rt, &coap_str_const_secs,
                 0);
-  coap_add_attr(r, coap_make_str_const("if"), coap_make_str_const("\"clock\""),
+  coap_add_attr(r, &coap_str_const_if, &coap_str_const_clock,
                 0);
 
   coap_add_resource(ctx, r);

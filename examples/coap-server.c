@@ -434,7 +434,7 @@ hnd_get_fetch_time(coap_resource_t *resource,
   size_t size;
   const uint8_t *data;
   /* Not coap_make_str_const(): its static ring is shared between threads */
-  static const coap_str_const_t ticks_const = { 5, (const uint8_t *)"ticks" };
+  static const coap_str_const_t ticks_const = COAP_DEFINE_STR_CONST("ticks");
   const coap_str_const_t *ticks = &ticks_const;
 
   if (my_clock_base) {
@@ -1161,6 +1161,8 @@ static coap_resource_t *
 dyn_create_handler(coap_session_t *session, const coap_pdu_t *request) {
   coap_resource_t *r;
   coap_string_t *uri_path;
+  static coap_str_const_t coap_str_const_title = COAP_DEFINE_STR_CONST("title");
+  static coap_str_const_t coap_str_const_dynamic = COAP_DEFINE_STR_CONST("Dynamic");
 
   /* get the uri_path - will get used by coap_resource_init() */
   uri_path = coap_get_uri_path(request);
@@ -1179,7 +1181,7 @@ dyn_create_handler(coap_session_t *session, const coap_pdu_t *request) {
   if (!r) {
     return NULL;
   }
-  coap_add_attr(r, coap_make_str_const("title"), coap_make_str_const("\"Dynamic\""), 0);
+  coap_add_attr(r, &coap_str_const_title, &coap_str_const_dynamic, 0);
   coap_register_request_handler(r, COAP_REQUEST_PUT, hnd_put_post);
   coap_register_request_handler(r, COAP_REQUEST_POST, hnd_put_post);
   coap_register_request_handler(r, COAP_REQUEST_DELETE, hnd_delete);
