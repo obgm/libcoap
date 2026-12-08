@@ -1089,6 +1089,8 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
   coap_bin_const_t nonce;
   int pltxt_size = 0;
   int got_resp_piv = 0;
+  uint8_t resp_piv_data[sizeof(cose->partial_iv_data)];
+  coap_bin_const_t resp_piv = { 0, resp_piv_data };
   int doing_resp_observe = 0;
   uint8_t coap_request = COAP_PDU_IS_REQUEST(pdu);
   int no_replay = (flags & COAP_OSCORE_DECRYPT_NO_REPLAY) != 0;
@@ -1652,6 +1654,11 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
 
     /* External AAD */
     cose_encrypt0_set_key_id(cose, snd_ctx->sender_id);
+    if (got_resp_piv) {
+      /* Keep the response Partial IV for the Observe option */
+      resp_piv.length = cose->partial_iv.length;
+      memcpy(resp_piv_data, cose->partial_iv.s, resp_piv.length);
+    }
     if (association->is_observe && association->obs_partial_iv && got_resp_piv) {
       cose_encrypt0_set_partial_iv(cose, association->obs_partial_iv);
     } else {
@@ -2038,14 +2045,17 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
       break;
     case COAP_OPTION_OBSERVE:
       if (!coap_request) {
-        bias = cose->partial_iv.length > 3 ? cose->partial_iv.length - 3 : 0;
-        len = cose->partial_iv.length > 3 ? 3 : cose->partial_iv.length;
+        const coap_bin_const_t *piv = got_resp_piv ? &resp_piv :
+                                      &cose->partial_iv;
+
+        bias = piv->length > 3 ? piv->length - 3 : 0;
+        len = piv->length > 3 ? 3 : piv->length;
         /* Make Observe option reflect last 3 bytes of partial_iv */
         if (!coap_add_option_internal(
                 decrypt_pdu,
                 opt_iter.number,
                 len,
-                cose->partial_iv.s ? &cose->partial_iv.s[bias] : NULL)) {
+                piv->s ? &piv->s[bias] : NULL)) {
           coap_handle_event_lkd(session->context,
                                 COAP_EVENT_OSCORE_INTERNAL_ERROR,
                                 session);
