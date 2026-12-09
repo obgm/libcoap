@@ -747,15 +747,67 @@ t_session5(void) {
   session = NULL;
 }
 
-#if COAP_WS_SUPPORT
+#if !COAP_DISABLE_TCP
 static ssize_t
-t_capture_csm(coap_session_t *s, const uint8_t *data, size_t len) {
-  coap_pdu_t *csm = coap_session_get_app_data(s);
+t_capture_pdu(coap_session_t *s, const uint8_t *data, size_t len) {
+  coap_pdu_t *pdu = coap_session_get_app_data(s);
 
-  CU_ASSERT(coap_pdu_parse(s->proto, data, len, csm));
+  CU_ASSERT(coap_pdu_parse(s->proto, data, len, pdu));
   return (ssize_t)len;
 }
 
+static void
+t_check_pong(const uint8_t *token, size_t token_len, int custody) {
+  coap_pdu_t *ping = coap_pdu_init(COAP_MESSAGE_CON, COAP_SIGNALING_CODE_PING, 0, 0);
+  coap_pdu_t *pong = coap_pdu_init(0, 0, 0, 0);
+  coap_opt_iterator_t oi;
+  coap_session_t s;
+
+  CU_ASSERT_PTR_NOT_NULL(ping);
+  CU_ASSERT_PTR_NOT_NULL(pong);
+  if (!ping || !pong)
+    goto done;
+  CU_ASSERT(coap_add_token(ping, token_len, token));
+  if (custody)
+    CU_ASSERT(coap_add_option(ping, COAP_SIG_OPT_CUSTODY, 0, NULL));
+
+  memset(&s, 0, sizeof(s));
+  s.context = ctx;
+  s.proto = COAP_PROTO_TCP;
+  s.state = COAP_SESSION_STATE_ESTABLISHED;
+  s.nstart = COAP_DEFAULT_NSTART;
+  s.sock.lfunc[COAP_LAYER_SESSION].l_write = t_capture_pdu;
+  coap_session_set_app_data2(&s, pong, NULL);
+
+  coap_lock_lock(goto done);
+  coap_dispatch(ctx, &s, ping);
+  coap_lock_unlock();
+  CU_ASSERT_EQUAL(pong->code, COAP_SIGNALING_CODE_PONG);
+  CU_ASSERT_EQUAL(pong->actual_token.length, token_len);
+  if (token_len && pong->actual_token.length == token_len)
+    CU_ASSERT(memcmp(pong->actual_token.s, token, token_len) == 0);
+  CU_ASSERT_PTR_NOT_NULL(coap_check_option(pong, COAP_SIG_OPT_CUSTODY, &oi));
+done:
+  coap_delete_pdu(ping);
+  coap_delete_pdu(pong);
+}
+
+static void
+t_session_pong_token(void) {
+  uint8_t token[300];
+  size_t i;
+
+  for (i = 0; i < sizeof(token); i++)
+    token[i] = (uint8_t)(i + 1);
+  t_check_pong(token, 0, 0);
+  t_check_pong(token, 2, 0);
+  t_check_pong(token, 2, 1);
+  t_check_pong(token, COAP_TOKEN_EXT_1B_BIAS, 0);
+  t_check_pong(token, sizeof(token), 1);
+}
+#endif /* !COAP_DISABLE_TCP */
+
+#if COAP_WS_SUPPORT
 static void
 t_session_ws_csm_limit(void) {
   static const coap_proto_t protos[] = {
@@ -770,7 +822,7 @@ t_session_ws_csm_limit(void) {
   ReturnIf_CU_ASSERT_PTR_NOT_NULL(csm);
   memset(&s, 0, sizeof(s));
   s.context = ctx;
-  s.sock.lfunc[COAP_LAYER_SESSION].l_write = t_capture_csm;
+  s.sock.lfunc[COAP_LAYER_SESSION].l_write = t_capture_pdu;
   coap_session_set_app_data2(&s, csm, NULL);
 
   coap_lock_lock(return);
@@ -1053,6 +1105,9 @@ t_init_session_tests(void) {
 #if COAP_SERVER_SUPPORT && COAP_WITH_OBSERVE_PERSIST && (defined(_WIN32) || defined(HAVE_UNISTD_H))
   SESSION_TEST(suite, t_persist_observe_counter_updates);
 #endif
+#if !COAP_DISABLE_TCP
+  SESSION_TEST(suite, t_session_pong_token);
+#endif /* !COAP_DISABLE_TCP */
 #if COAP_WS_SUPPORT
   SESSION_TEST(suite, t_session_ws_csm_limit);
   SESSION_TEST(suite, t_session_ws_split_frame);
