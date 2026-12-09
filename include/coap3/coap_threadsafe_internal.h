@@ -92,11 +92,29 @@ extern "C" {
  * place.
  */
 
-#if COAP_THREAD_SAFE
+/*
+ * There are some reads or writes that are atualy safe, but ThreadAnalyzer
+ * reports them as they are done not under the protection of a lock.
+ * Examples are lock->in_callback and lock->pid without lock->mutex being held.
+ * Atomics are not portable to all supported compilers, so just tell
+ * ThreadSanitizer not to report these accesses in the particular function.
+ */
+#if defined(__SANITIZE_THREAD__)
+#define COAP_FUNC_NO_TSAN __attribute__((no_sanitize_thread))
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define COAP_FUNC_NO_TSAN __attribute__((no_sanitize("thread")))
+#endif
+#endif
+#ifndef COAP_FUNC_NO_TSAN
+#define COAP_FUNC_NO_TSAN
+#endif
 
 #ifndef COAP_THREAD_KILL_SIG
 #define COAP_THREAD_KILL_SIG SIGINT
 #endif /* COAP_THREAD_KILL_SIG */
+
+#if COAP_THREAD_SAFE
 
 # if COAP_THREAD_RECURSIVE_CHECK
 
