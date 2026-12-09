@@ -413,6 +413,7 @@ t_session_notify_send_fail(void) {
   /* The failed send dropped the session's observers */
   LL_COUNT(r->subscribers, s, count);
   CU_ASSERT(count == 0);
+  CU_ASSERT(nsession->ref_subscriptions == 0);
 
   coap_session_release(nsession);
   coap_free_context(nctx);

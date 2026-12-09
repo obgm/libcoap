@@ -1196,6 +1196,8 @@ coap_delete_observers(coap_context_t *context, coap_session_t *session) {
           coap_lock_callback(context->observe_deleted_cb(session, s, context->observe_user_data));
         assert(resource->subscribers);
         LL_DELETE(resource->subscribers, s);
+        assert(session->ref_subscriptions > 0);
+        session->ref_subscriptions--;
         coap_session_release_lkd(session);
         coap_delete_pdu_lkd(s->pdu);
         coap_delete_cache_key(s->cache_key);
