@@ -17,7 +17,7 @@
 
 #if COAP_THREAD_SAFE
 #if COAP_THREAD_RECURSIVE_CHECK
-void
+COAP_FUNC_NO_TSAN void
 coap_lock_unlock_func(coap_lock_t *lock, const char *file, int line) {
   assert(coap_thread_pid == lock->pid);
   if (lock->in_callback) {
@@ -31,7 +31,7 @@ coap_lock_unlock_func(coap_lock_t *lock, const char *file, int line) {
   }
 }
 
-int
+COAP_FUNC_NO_TSAN int
 coap_lock_lock_func(coap_lock_t *lock, const char *file, int line) {
   if (!coap_started) {
     /* libcoap not initialized with coap_startup() */
@@ -64,25 +64,7 @@ coap_lock_lock_func(coap_lock_t *lock, const char *file, int line) {
 
 #else /* ! COAP_THREAD_RECURSIVE_CHECK */
 
-/*
- * lock->in_callback and lock->pid are read here without holding lock->mutex.
- * This is intentional: a thread can only ever match its own coap_thread_pid,
- * so a stale value written by another thread cannot make the test succeed.
- * Atomics are not portable to all supported compilers, so just tell
- * ThreadSanitizer not to report these accesses.
- */
-#if defined(__SANITIZE_THREAD__)
-#define COAP_NO_TSAN __attribute__((no_sanitize_thread))
-#elif defined(__has_feature)
-#if __has_feature(thread_sanitizer)
-#define COAP_NO_TSAN __attribute__((no_sanitize("thread")))
-#endif
-#endif
-#ifndef COAP_NO_TSAN
-#define COAP_NO_TSAN
-#endif
-
-void COAP_NO_TSAN
+COAP_FUNC_NO_TSAN void
 coap_lock_unlock_func(coap_lock_t *lock) {
   assert(coap_thread_pid == lock->pid);
   if (lock->in_callback) {
@@ -94,7 +76,7 @@ coap_lock_unlock_func(coap_lock_t *lock) {
   }
 }
 
-int COAP_NO_TSAN
+COAP_FUNC_NO_TSAN int
 coap_lock_lock_func(coap_lock_t *lock) {
   if (!coap_started) {
     /* libcoap not initialized with coap_startup() */
