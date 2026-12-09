@@ -284,6 +284,8 @@ t_wellknown_presence_filter(void) {
     { "obs=*", root_link },
     { "flag=*", root_link },
     { "empty=*", root_link },
+    { "empty=", root_link },
+    { "href=/", root_link },
 #if COAP_OSCORE_SUPPORT
 #if COAP_OSCORE_GROUP_SUPPORT
     { "osc=*", "</other>;rt=sensor;gosc;osc" },
@@ -299,6 +301,7 @@ t_wellknown_presence_filter(void) {
     { "rt=*", "</other>;rt=sensor" },
     { "href=*", "</>;empty=\"\";flag;obs,</other>;rt=sensor" },
 #endif
+    { "rt=", "" },
     { "missing=*", "" },
     { "flag=x*", "" },
     { "obs=x*", "" },
