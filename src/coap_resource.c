@@ -926,6 +926,7 @@ coap_add_observer(coap_resource_t *resource,
   uint32_t subscriber_count = 0;
   LL_COUNT(resource->subscribers, s, subscriber_count);
   if (subscriber_count >= COAP_RESOURCE_MAX_SUBSCRIBER) {
+    coap_delete_cache_key(cache_key);
     return NULL; /* Signal error */
   }
 #endif /* COAP_RESOURCE_MAX_SUBSCRIBER */
