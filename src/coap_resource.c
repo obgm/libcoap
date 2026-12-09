@@ -75,6 +75,8 @@ match(const coap_str_const_t *text, const coap_str_const_t *pattern,
 
   if (text->length < pattern->length || !pattern->s)
     return 0;
+  if (text->length == 0)
+    return 1;
 
   while (remaining_length) {
     size_t token_length;
