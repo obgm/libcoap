@@ -414,6 +414,25 @@ COAP_API int coap_oscore_recipient_set_latest_seq(coap_oscore_conf_t *oscore_con
                                                   uint64_t last_seq,
                                                   uint64_t seq_window);
 
+/**
+ * Get the kid and kid_context received in the OSCORE option of a decrypted
+ * OSCORE request. Intended to be called from within a request handler with
+ * the @p request PDU, so the values always relate to that specific request.
+ *
+ * The returned data is owned by @p pdu and is valid for the lifetime of
+ * @p pdu. Do not free.
+ *
+ * @param pdu         The (decrypted) request PDU.
+ * @param kid         Updated with the received kid, or NULL if not required.
+ * @param kid_context Updated with the received kid_context (NULL if not present
+ *                    in the OSCORE option), or NULL if not required.
+ *
+ * @return @c 1 if @p pdu was an OSCORE protected request, else @c 0.
+ */
+int coap_pdu_get_oscore_ids(const coap_pdu_t *pdu,
+                            const coap_bin_const_t **kid,
+                            const coap_bin_const_t **kid_context);
+
 /** @} */
 
 #ifdef __cplusplus

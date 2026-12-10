@@ -226,6 +226,7 @@ coap_path_into_optlist_abbrev
 coap_pdu_duplicate
 coap_pdu_get_code
 coap_pdu_get_mid
+coap_pdu_get_oscore_ids
 coap_pdu_get_token
 coap_pdu_get_type
 coap_pdu_init

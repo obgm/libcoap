@@ -70,6 +70,10 @@ coap_pdu_clear(coap_pdu_t *pdu, size_t size) {
   pdu->lg_xmit = NULL;
   pdu->session = NULL;
   pdu->data_free = NULL;
+#if COAP_OSCORE_SUPPORT
+  pdu->oscore_kid = NULL;
+  pdu->oscore_kid_context = NULL;
+#endif /* COAP_OSCORE_SUPPORT */
 }
 
 #ifdef WITH_LWIP
@@ -203,6 +207,10 @@ coap_delete_pdu_lkd(coap_pdu_t *pdu) {
       coap_free_type(COAP_PDU_BUF, pdu->token - pdu->max_hdr_size);
 #endif
     coap_delete_binary(pdu->data_free);
+#if COAP_OSCORE_SUPPORT
+    coap_delete_bin_const(pdu->oscore_kid);
+    coap_delete_bin_const(pdu->oscore_kid_context);
+#endif /* COAP_OSCORE_SUPPORT */
     coap_free_type(COAP_PDU, pdu);
   }
 }
@@ -321,6 +329,22 @@ coap_pdu_duplicate_lkd(const coap_pdu_t *old_pdu,
       }
     }
   }
+#if COAP_OSCORE_SUPPORT
+  /* Keep for re-invoked handlers (Observe notifications, async) */
+  if (old_pdu->oscore_kid) {
+    pdu->oscore_kid = coap_new_bin_const(old_pdu->oscore_kid->s,
+                                         old_pdu->oscore_kid->length);
+    if (!pdu->oscore_kid)
+      goto fail;
+  }
+  if (old_pdu->oscore_kid_context) {
+    pdu->oscore_kid_context =
+        coap_new_bin_const(old_pdu->oscore_kid_context->s,
+                           old_pdu->oscore_kid_context->length);
+    if (!pdu->oscore_kid_context)
+      goto fail;
+  }
+#endif /* COAP_OSCORE_SUPPORT */
   return pdu;
 
 fail:
