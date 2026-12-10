@@ -181,6 +181,12 @@ struct coap_pdu_t {
                                  blocks */
   coap_session_t *session;  /**< Session responsible for PDU or NULL */
   coap_binary_t *data_free; /**< Data to be freed off by coap_delete_pdu() */
+#if COAP_OSCORE_SUPPORT
+  coap_bin_const_t *oscore_kid;         /**< kid from decrypted request's
+                                             OSCORE option or NULL */
+  coap_bin_const_t *oscore_kid_context; /**< kid_context from decrypted
+                                             request's OSCORE option or NULL */
+#endif /* COAP_OSCORE_SUPPORT */
 };
 
 /**

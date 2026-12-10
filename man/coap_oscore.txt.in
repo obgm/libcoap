@@ -17,6 +17,7 @@ coap_oscore_register_external_handlers,
 coap_new_oscore_recipient,
 coap_delete_oscore_recipient,
 coap_oscore_recipient_set_latest_seq,
+coap_pdu_get_oscore_ids,
 coap_new_client_session_oscore3,
 coap_new_client_session_oscore_pki3,
 coap_new_client_session_oscore_psk3,
@@ -46,6 +47,10 @@ coap_bin_const_t *_recipient_id_);*
 *int coap_oscore_recipient_set_latest_seq(coap_oscore_conf_t *_oscore_conf_,
 const coap_bin_const_t *_recipient_id_, uint64_t _last_seq_,
 uint64_t _seq_window_);*
+
+*int coap_pdu_get_oscore_ids(const coap_pdu_t *_pdu_,
+const coap_bin_const_t **_kid_,
+const coap_bin_const_t **_kid_context_);*
 
 *coap_session_t *coap_new_client_session_oscore3(coap_context_t *_context_,
 const coap_address_t *_local_if_, const coap_address_t *_server_,
@@ -202,6 +207,22 @@ are set in the compiled _oscore_conf_ for _recipient_id_.
 If not set, _last_seq_ and _sliding_window_ are 0, used for starting a new
 OSCORE session.
 
+*Function: coap_pdu_get_oscore_ids()*
+
+The *coap_pdu_get_oscore_ids*() function is used to get the kid (Recipient ID)
+and kid_context (ID Context) as received in the OSCORE option of a decrypted
+OSCORE protected request _pdu_. It is intended to be called from within a
+request handler (see *coap_register_request_handler*(3)) with the request
+_pdu_, so the returned values always relate to that specific request.
+
+If _kid_ is not NULL, it is updated with the received kid, or NULL if _pdu_
+was not OSCORE protected. If _kid_context_ is not NULL, it is updated with the
+received kid_context, or NULL if not present in the OSCORE option or _pdu_ was
+not OSCORE protected.
+
+The returned data is owned by _pdu_ and is only valid for the lifetime of
+_pdu_. It must not be freed off by the application.
+
 *Function: coap_delete_oscore_conf()*
 
 The *coap_delete_oscore_conf*() function is used to free off the
@@ -314,6 +335,9 @@ return 0 on failure, 1 on success.
 
 *coap_oscore_recipient_set_latest_seq*() returns 1 on successful update,
 else 0 if _recipient_id_ was not found.
+
+*coap_pdu_get_oscore_ids*() returns 1 if _pdu_ was an OSCORE protected
+request, else 0.
 
 EXAMPLES
 --------

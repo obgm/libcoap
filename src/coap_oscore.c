@@ -2164,6 +2164,20 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
     session->doing_b_1_2 = 0;
   }
 #endif /* COAP_CLIENT_SUPPORT */
+  if (coap_request) {
+    if (cose->key_id.s) {
+      decrypt_pdu->oscore_kid = coap_new_bin_const(cose->key_id.s,
+                                                   cose->key_id.length);
+      if (!decrypt_pdu->oscore_kid)
+        goto error;
+    }
+    if (cose->kid_context.s) {
+      decrypt_pdu->oscore_kid_context =
+          coap_new_bin_const(cose->kid_context.s, cose->kid_context.length);
+      if (!decrypt_pdu->oscore_kid_context)
+        goto error;
+    }
+  }
   if (association && association->is_observe == 0)
     oscore_delete_association(session, association);
   return decrypt_pdu;
@@ -3876,6 +3890,17 @@ coap_oscore_recipient_set_latest_seq_lkd(coap_oscore_conf_t *oscore_conf,
   return 0;
 }
 
+int
+coap_pdu_get_oscore_ids(const coap_pdu_t *pdu,
+                        const coap_bin_const_t **kid,
+                        const coap_bin_const_t **kid_context) {
+  if (kid)
+    *kid = pdu ? pdu->oscore_kid : NULL;
+  if (kid_context)
+    *kid_context = pdu ? pdu->oscore_kid_context : NULL;
+  return pdu && pdu->oscore_kid ? 1 : 0;
+}
+
 /** @} */
 
 #else /* !COAP_OSCORE_SUPPORT */
@@ -4063,6 +4088,18 @@ coap_oscore_recipient_set_latest_seq(coap_oscore_conf_t *oscore_conf,
   (void)recipient_id;
   (void)last_seq;
   (void)seq_window;
+  return 0;
+}
+
+int
+coap_pdu_get_oscore_ids(const coap_pdu_t *pdu,
+                        const coap_bin_const_t **kid,
+                        const coap_bin_const_t **kid_context) {
+  (void)pdu;
+  if (kid)
+    *kid = NULL;
+  if (kid_context)
+    *kid_context = NULL;
   return 0;
 }
 
