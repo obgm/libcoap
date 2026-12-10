@@ -50,6 +50,7 @@ TXT3 = coap_address.txt \
 	coap_string.txt \
 	coap_supported.txt \
 	coap_threads.txt \
+	coap_time.txt \
 	coap_tls_library.txt \
 	coap_uri.txt \
 	coap_websockets.txt

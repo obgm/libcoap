@@ -1542,6 +1542,7 @@ man/coap_session.txt
 man/coap_string.txt
 man/coap_supported.txt
 man/coap_threads.txt
+man/coap_time.txt
 man/coap_tls_library.txt
 man/coap_uri.txt
 man/coap_websockets.txt

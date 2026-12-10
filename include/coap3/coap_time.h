@@ -78,7 +78,13 @@ typedef clock_time_t coap_time_t;
  * values. This data type must have the same size in memory as coap_tick_t to
  * allow wrapping.
  */
-typedef int coap_tick_diff_t;
+#if CLOCK_SIZE == 4
+typedef int32_t coap_tick_diff_t;
+#elif  CLOCK_SIZE == 8
+typedef int64_t coap_tick_diff_t;
+#else
+#error Contiki has not defined CLOCK_SIZE
+#endif
 
 #define COAP_TICKS_PER_SECOND CLOCK_SECOND
 
@@ -211,7 +217,7 @@ coap_tick_t coap_ticks_from_rt_us(uint64_t t);
  * signed data type.
  */
 COAP_STATIC_INLINE int
-coap_time_lt(coap_tick_t a, coap_tick_t b) {
+coap_ticks_lt(coap_tick_t a, coap_tick_t b) {
   return ((coap_tick_diff_t)(a - b)) < 0;
 }
 
@@ -220,8 +226,35 @@ coap_time_lt(coap_tick_t a, coap_tick_t b) {
  * defined on a signed data type.
  */
 COAP_STATIC_INLINE int
+coap_ticks_le(coap_tick_t a, coap_tick_t b) {
+  return a == b || ((coap_tick_diff_t)(a - b)) < 0;
+}
+
+/**
+ * Returns @c 1 if and only if @p a is more than @p b where more is defined on a
+ * signed data type.
+ */
+COAP_STATIC_INLINE int
+coap_ticks_gt(coap_tick_t a, coap_tick_t b) {
+  return ((coap_tick_diff_t)(a - b)) > 0;
+}
+
+/**
+ * Returns @c 1 if and only if @p a is less than @p b where less is defined on a
+ * signed data type.
+ */
+COAP_STATIC_INLINE COAP_DEPRECATED int
+coap_time_lt(coap_tick_t a, coap_tick_t b) {
+  return ((coap_tick_diff_t)(a - b)) < 0;
+}
+
+/**
+ * Returns @c 1 if and only if @p a is less than or equal @p b where less is
+ * defined on a signed data type.
+ */
+COAP_STATIC_INLINE COAP_DEPRECATED int
 coap_time_le(coap_tick_t a, coap_tick_t b) {
-  return a == b || coap_time_lt(a,b);
+  return a == b || ((coap_tick_diff_t)(a - b)) < 0;
 }
 
 /* Can delay up to 24 hrs before next wakeup (coap_tick_t can be 4 bytes or int64 */

@@ -1,0 +1,153 @@
+// -*- mode:doc; -*-
+// vim: set syntax=asciidoc tw=0
+
+coap_time(3)
+=============
+:doctype: manpage
+:man source:   coap_time
+:man version:  @PACKAGE_VERSION@
+:man manual:   libcoap Manual
+
+NAME
+----
+coap_time,
+coap_clock_init,
+coap_ticks,
+coap_ticks_gt,
+coap_ticks_lt,
+coap_ticks_le,
+coap_ticks_from_rt_us,
+coap_ticks_to_rt,
+coap_ticks_to_rt_us,
+- Work with CoAP internal timing
+
+SYNOPSIS
+--------
+*#include <coap@LIBCOAP_API_VERSION@/coap.h>*
+
+*void coap_clock_init(void);*
+
+*void coap_ticks(coap_tick_t *_current_tick_value_);*
+
+*int coap_ticks_gt(coap_tick_t _a_, coap_tick_t _b_);*
+
+*int coap_ticks_lt(coap_tick_t _a_, coap_tick_t _b_);*
+
+*int coap_ticks_le(coap_tick_t _a_, coap_tick_t _b_);*
+
+*coap_tick_t coap_ticks_from_rt_us(uint64_t _us_time_);*
+
+*coap_time_t coap_ticks_to_rt(coap_tick_t _tick_value_);*
+
+*uint64_t coap_ticks_to_rt_us(coap_tick_t _tick_value_);*
+
+For specific (D)TLS library support, link with
+*-lcoap-@LIBCOAP_API_VERSION@-notls*, *-lcoap-@LIBCOAP_API_VERSION@-gnutls*,
+*-lcoap-@LIBCOAP_API_VERSION@-openssl*, *-lcoap-@LIBCOAP_API_VERSION@-mbedtls*,
+*-lcoap-@LIBCOAP_API_VERSION@-wolfssl*,
+*-lcoap-@LIBCOAP_API_VERSION@-tinydtls*
+or *-lcoap-@LIBCOAP_API_VERSION@-openhitls*. Otherwise, link with
+*-lcoap-@LIBCOAP_API_VERSION@* to get the default (D)TLS library support.
+
+DESCRIPTION
+-----------
+
+The CoAP libcoap logic has time functions to track the change in time. This is
+primarily done using coap_tick_t variables, but there is a time representain
+using coap_time_t variables.
+The internal clock needs to be initialized by calling *coap_clock_init*(), which
+is done when *coap_startup*(3) is called..
+
+FUNCTIONS
+---------
+
+*Function: coap_clock_init()*
+
+The *coap_clock_init*() function must be called before any other *coap_ticks_**()
+functions are called. It is used to initialize to initialize the internal clock.
+
+*NOTE:* This should be called after any other lower layer is initialized.
+For example, for LwIP, lwip_init() must be called before *coap_clock_init*().
+
+*NOTE:* *coap_clock_init*() is called by *coap_startup*(), so there is no need to
+repeat calling *coap_clock_init*().
+
+*Function: coap_ticks()*
+
+The *coap_ticks*() function updates _current_tick_value_ with the current
+coap_tick_t value as returned by the underlying O/S environment.
+
+*Function: coap_ticks_gt()*
+
+The *coap_ticks_gt*() returns 1 if the _a_ coap_tick_t value is greater than
+the _b_ coap_tick_t value, else 0.
+
+*Function: coap_ticks_lt()*
+
+The *coap_ticks_lt*() returns 1 if the _a_ coap_tick_t value is less than
+the _b_ coap_tick_t value, else 0.
+
+*Function: coap_ticks_le()*
+
+The *coap_ticks_le*() returns 1 if the _a_ coap_tick_t value is less than,
+or equal to the _b_ coap_tick_t value, else 0.
+
+*Function: coap_ticks_from_rt_us()*
+
+The *coap_ticks_from_rt_us*() returns the coap_tick_t value as determined by
+the provided _us_time_ micro second value since a starting reference point
+(which will be O/S dependent).
+
+*Function: coap_ticks_to_rt()*
+
+The *coap_ticks_to_rt*() returns the coap_time_t value as determined by
+the provided _tick_value_ coap_tick_t value in the native O/S time interval
+format since a starting reference point (which will be O/S dependent).
+
+*Function: coap_ticks_to_rt_us()*
+
+The *coap_ticks_to_rt_us*() returns a micro second value as determined by
+the provided _tick_value_ coap_tick_t value in micro seconds since a starting
+reference point (which will be O/S dependent).
+
+RETURN VALUES
+-------------
+*coap_ticks_gt*() returns 1 if first tick value is greater than the second, else 0.
+
+*coap_ticks_lt*() returns 1 if first tick value is less than the second, else 0.
+
+*coap_ticks_le*() returns 1 if first tick value is less than or equal to the second,
+else 0.
+
+*coap_ticks_from_rt_us*() returns the resultant tick value from the provided
+micro second value.
+
+*coap_ticks_to_rt*() returns the resultant time value from the provided
+tick value.
+
+*coap_ticks_to_rt_us*() returns the resultant micro second value from the provided
+tick value.
+
+SEE ALSO
+--------
+*coap_init*(3).
+
+FURTHER INFORMATION
+-------------------
+See
+
+"https://rfc-editor.org/rfc/rfc7252[RFC7252: The Constrained Application Protocol (CoAP)]"
+
+for further information.
+
+BUGS
+----
+Please raise an issue on GitHub at
+https://github.com/obgm/libcoap/issues to report any bugs.
+
+Please raise a Pull Request at https://github.com/obgm/libcoap/pulls
+for any fixes.
+
+AUTHORS
+-------
+The libcoap project <libcoap-developers@lists.sourceforge.net>

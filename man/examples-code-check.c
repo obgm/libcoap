@@ -75,6 +75,9 @@ const char *inline_list[] = {
   "coap_option_clrb(",
   "coap_option_getb(",
   "coap_option_setb(",
+  "coap_ticks_gt(",
+  "coap_ticks_lt(",
+  "coap_ticks_le(",
 };
 
 const char *define_list[] = {
@@ -154,6 +157,8 @@ const char *number_list[] = {
   "coap_response_t ",
   "coap_session_state_t ",
   "coap_session_type_t ",
+  "coap_tick_t ",
+  "coap_time_t ",
   "int ",
   "uint16_t ",
   "uint32_t ",
