@@ -748,6 +748,28 @@ t_session5(void) {
   session = NULL;
 }
 
+static void
+t_session_max_transmit_time(void) {
+  const coap_fixed_point_t large_ack_timeout = { 360, 0 };
+  const coap_fixed_point_t fractional_ack_timeout = { 2, 25 };
+  coap_session_t timing = {
+    .ack_timeout = COAP_DEFAULT_ACK_TIMEOUT,
+    .ack_random_factor = COAP_DEFAULT_ACK_RANDOM_FACTOR,
+    .max_retransmit = COAP_DEFAULT_MAX_RETRANSMIT
+  };
+
+  CU_ASSERT_EQUAL(COAP_MAX_TRANSMIT_WAIT(&timing), 93);
+  CU_ASSERT_EQUAL(COAP_MAX_TRANSMIT_SPAN(&timing), 45);
+
+  timing.ack_timeout = large_ack_timeout;
+  CU_ASSERT_EQUAL(COAP_MAX_TRANSMIT_WAIT(&timing), 16740);
+  CU_ASSERT_EQUAL(COAP_MAX_TRANSMIT_SPAN(&timing), 8100);
+
+  timing.ack_timeout = fractional_ack_timeout;
+  CU_ASSERT_EQUAL(COAP_MAX_TRANSMIT_WAIT(&timing), 94);
+  CU_ASSERT_EQUAL(COAP_MAX_TRANSMIT_SPAN(&timing), 45);
+}
+
 #if !COAP_DISABLE_TCP
 static ssize_t
 t_capture_pdu(coap_session_t *s, const uint8_t *data, size_t len) {
@@ -1097,6 +1119,7 @@ t_init_session_tests(void) {
   SESSION_TEST(suite, t_session3);
   SESSION_TEST(suite, t_session4);
   SESSION_TEST(suite, t_session5);
+  SESSION_TEST(suite, t_session_max_transmit_time);
 #if COAP_SERVER_SUPPORT
   SESSION_TEST(suite, t_session_notify_send_fail);
   SESSION_TEST(suite, t_session_cid_new_address);
