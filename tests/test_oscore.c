@@ -2328,6 +2328,185 @@ fail:
   oscore_free_contexts(ctx);
 }
 
+#if COAP_CLIENT_SUPPORT
+/*
+ * An ACK for a CON request whose OSCORE payload cannot be decrypted must
+ * still release the NSTART slot.
+ */
+static void
+t_oscore_decrypt_fail_nstart(void) {
+  static const char conf_data[] =
+      "master_secret,hex,\"0102030405060708090a0b0c0d0e0f10\"\n"
+      "master_salt,hex,\"9e7ca92223786340\"\n"
+      "sender_id,hex,\"\"\n"
+      "recipient_id,hex,\"01\"\n";
+  const coap_str_const_t conf = { sizeof(conf_data) - 1,
+                                  (const uint8_t *)conf_data
+                                };
+  /* 2.04 ACK, token 0x5a, empty OSCORE option, bogus ciphertext */
+  uint8_t rsp[] = { 0x61, 0x44, 0x00, 0x00, 0x5a, 0x90, 0xff,
+                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+                  };
+  uint8_t token = 0x5a;
+  coap_context_t *l_ctx;
+  coap_oscore_conf_t *oscore_conf;
+  coap_session_t *l_session;
+  coap_address_t saddr;
+  coap_pdu_t *pdu;
+  coap_mid_t mid;
+
+  coap_address_init(&saddr);
+  saddr.size = sizeof(struct sockaddr_in6);
+  saddr.addr.sin6.sin6_family = AF_INET6;
+  saddr.addr.sin6.sin6_addr = in6addr_loopback;
+  saddr.addr.sin6.sin6_port = htons(20021);
+
+  l_ctx = coap_new_context(NULL);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(l_ctx);
+  /* Something to receive the request */
+  CU_ASSERT_PTR_NOT_NULL(coap_new_endpoint(l_ctx, &saddr, COAP_PROTO_UDP));
+  oscore_conf = coap_new_oscore_conf(conf, NULL, NULL, 0);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(oscore_conf);
+  l_session = coap_new_client_session_oscore(l_ctx, NULL, &saddr,
+                                             COAP_PROTO_UDP, oscore_conf);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(l_session);
+
+  pdu = coap_new_pdu(COAP_MESSAGE_CON, COAP_REQUEST_CODE_GET, l_session);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(pdu);
+  coap_add_token(pdu, 1, &token);
+  mid = coap_send(l_session, pdu);
+  CU_ASSERT(mid != COAP_INVALID_MID);
+  CU_ASSERT(l_session->con_active == 1);
+  rsp[2] = (uint8_t)(mid >> 8);
+  rsp[3] = (uint8_t)mid;
+
+  coap_lock_lock(goto fail);
+  coap_handle_dgram(l_ctx, l_session, rsp, sizeof(rsp));
+  coap_lock_unlock();
+  CU_ASSERT(l_session->con_active == 0);
+
+fail:
+  coap_free_context(l_ctx);
+}
+
+static int t_echo_content;
+
+static coap_response_t
+t_echo_response(coap_session_t *session COAP_UNUSED,
+                const coap_pdu_t *sent COAP_UNUSED,
+                const coap_pdu_t *received,
+                const coap_mid_t id COAP_UNUSED) {
+  if (coap_pdu_get_code(received) == COAP_RESPONSE_CODE_CONTENT)
+    t_echo_content++;
+  return COAP_RESPONSE_OK;
+}
+
+static void
+t_echo_get(coap_resource_t *resource COAP_UNUSED,
+           coap_session_t *session COAP_UNUSED,
+           const coap_pdu_t *request COAP_UNUSED,
+           const coap_string_t *query COAP_UNUSED,
+           coap_pdu_t *response) {
+  coap_pdu_set_code(response, COAP_RESPONSE_CODE_CONTENT);
+}
+
+/*
+ * A 4.01 with Echo (RFC8613 B.1.2) makes the client re-send the request.
+ * The NSTART slot of the first request must be released exactly once, and
+ * the re-sent request must go out before a request already waiting for
+ * that slot, else the server's new Echo makes the re-sent one stale.
+ */
+static void
+t_oscore_echo_nstart(void) {
+  static const char c_conf_data[] =
+      "master_secret,hex,\"0102030405060708090a0b0c0d0e0f10\"\n"
+      "master_salt,hex,\"9e7ca92223786340\"\n"
+      "sender_id,hex,\"\"\n"
+      "recipient_id,hex,\"01\"\n";
+  static const char s_conf_data[] =
+      "master_secret,hex,\"0102030405060708090a0b0c0d0e0f10\"\n"
+      "master_salt,hex,\"9e7ca92223786340\"\n"
+      "sender_id,hex,\"01\"\n"
+      "recipient_id,hex,\"\"\n"
+      "rfc8613_b_1_2,bool,true\n";
+  const coap_str_const_t c_conf = { sizeof(c_conf_data) - 1,
+                                    (const uint8_t *)c_conf_data
+                                  };
+  const coap_str_const_t s_conf = { sizeof(s_conf_data) - 1,
+                                    (const uint8_t *)s_conf_data
+                                  };
+  coap_context_t *s_ctx = NULL;
+  coap_context_t *c_ctx = NULL;
+  coap_oscore_conf_t *oscore_conf;
+  coap_endpoint_t *endpoint;
+  coap_resource_t *resource;
+  coap_session_t *c_session;
+  coap_address_t saddr;
+  coap_pdu_t *pdu;
+  coap_queue_t *q;
+  uint8_t token;
+  int i;
+  int in_flight;
+
+  coap_address_init(&saddr);
+  saddr.size = sizeof(struct sockaddr_in6);
+  saddr.addr.sin6.sin6_family = AF_INET6;
+  saddr.addr.sin6.sin6_addr = in6addr_loopback;
+  saddr.addr.sin6.sin6_port = htons(20022);
+
+  s_ctx = coap_new_context(NULL);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(s_ctx);
+  endpoint = coap_new_endpoint(s_ctx, &saddr, COAP_PROTO_UDP);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(endpoint);
+  oscore_conf = coap_new_oscore_conf(s_conf, NULL, NULL, 0);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(oscore_conf);
+  CU_ASSERT(coap_context_oscore_server(s_ctx, oscore_conf));
+  resource = coap_resource_init(coap_make_str_const("x"), 0);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(resource);
+  coap_register_handler(resource, COAP_REQUEST_GET, t_echo_get);
+  coap_add_resource(s_ctx, resource);
+
+  c_ctx = coap_new_context(NULL);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(c_ctx);
+  coap_register_response_handler(c_ctx, t_echo_response);
+  oscore_conf = coap_new_oscore_conf(c_conf, NULL, NULL, 0);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(oscore_conf);
+  c_session = coap_new_client_session_oscore(c_ctx, NULL, &saddr,
+                                             COAP_PROTO_UDP, oscore_conf);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(c_session);
+
+  t_echo_content = 0;
+  for (token = 1; token <= 2; token++) {
+    pdu = coap_new_pdu(COAP_MESSAGE_CON, COAP_REQUEST_CODE_GET, c_session);
+    FailIf_CU_ASSERT_PTR_NOT_NULL(pdu);
+    coap_add_token(pdu, 1, &token);
+    coap_add_option(pdu, COAP_OPTION_URI_PATH, 1, (const uint8_t *)"x");
+    CU_ASSERT(coap_send(c_session, pdu) != COAP_INVALID_MID);
+    /* As if the session was established, so the second request is delayed */
+    c_session->doing_first = 0;
+  }
+  CU_ASSERT_PTR_NOT_NULL(c_session->delayqueue);
+
+  for (i = 0; i < 50 && t_echo_content < 2; i++) {
+    coap_io_process(s_ctx, 10);
+    coap_io_process(c_ctx, 10);
+    /* Every CON still awaiting its ACK holds exactly one NSTART slot */
+    in_flight = 0;
+    for (q = c_ctx->sendqueue; q; q = q->next) {
+      if (q->session == c_session && q->pdu->type == COAP_MESSAGE_CON)
+        in_flight++;
+    }
+    CU_ASSERT(c_session->con_active == in_flight);
+  }
+  CU_ASSERT(t_echo_content == 2);
+  CU_ASSERT(c_session->con_active == 0);
+
+fail:
+  coap_free_context(c_ctx);
+  coap_free_context(s_ctx);
+}
+#endif /* COAP_CLIENT_SUPPORT */
+
 /************************************************************************
  ** initialization
  ************************************************************************/
@@ -2414,6 +2593,10 @@ t_init_oscore_tests(void) {
     OSCORE_TEST(t_cbor_large_value);
 
     OSCORE_TEST(t_oscore_option_b_2_wrap);
+#if COAP_CLIENT_SUPPORT
+    OSCORE_TEST(t_oscore_decrypt_fail_nstart);
+    OSCORE_TEST(t_oscore_echo_nstart);
+#endif /* COAP_CLIENT_SUPPORT */
   }
 
   return suite[0];

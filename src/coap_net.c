@@ -5032,6 +5032,7 @@ coap_dispatch_pdu(coap_context_t *context, coap_session_t *session,
 #endif /* COAP_OSCORE_SUPPORT */
   int is_ext_token_rst = 0;
   int oscore_invalid = 0;
+  int con_released = 0;
   int is_local_mcast = 0;
 
   coap_pdu_reference_lkd(pdu);
@@ -5176,10 +5177,23 @@ coap_dispatch_pdu(coap_context_t *context, coap_session_t *session,
 #endif /* COAP_ASYNC_SUPPORT */
       /* find message id in sendqueue to stop retransmission and get sent (not empty packet) */
       coap_remove_from_queue(&context->sendqueue, session, pdu->mid, &pdu->actual_token, &sent);
+      /*
+       * Free the NSTART slot now, but only flush session->delayqueue after
+       * decrypting, so that a request re-sent while decrypting (4.01 + Echo,
+       * Appendix B.2) goes out ahead of anything already queued.
+       */
+      if (sent && sent->pdu->type == COAP_MESSAGE_CON && session->con_active) {
+        session->con_active--;
+        con_released = 1;
+      }
       /* Bump ref so pdu is not freed of, and keep a pointer to it */
       orig_pdu = pdu;
       coap_pdu_reference_lkd(orig_pdu);
-      if ((dec_pdu = coap_oscore_decrypt_pdu(session, pdu)) == NULL) {
+      dec_pdu = coap_oscore_decrypt_pdu(session, pdu);
+      if (con_released && session->state == COAP_SESSION_STATE_ESTABLISHED)
+        /* Flush out any entries on session->delayqueue */
+        coap_session_connected(session);
+      if (dec_pdu == NULL) {
         if (session->recipient_ctx == NULL ||
             (session->recipient_ctx->initial_state == 0 &&
              session->b_2_step == COAP_OSCORE_B_2_NONE)) {
@@ -5216,7 +5230,7 @@ coap_dispatch_pdu(coap_context_t *context, coap_session_t *session,
                              pdu->code == 0 ? NULL : &pdu->actual_token, &sent);
     }
 
-    if (sent && session->con_active) {
+    if (sent && !con_released && session->con_active) {
       session->con_active--;
       if (session->state == COAP_SESSION_STATE_ESTABLISHED)
         /* Flush out any entries on session->delayqueue */
