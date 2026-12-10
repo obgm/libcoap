@@ -757,7 +757,8 @@ release_2:
   }
 #endif /* COAP_CLIENT_SUPPORT */
 
-  return (unsigned int)((timeout * 1000 + COAP_TICKS_PER_SECOND - 1) / COAP_TICKS_PER_SECOND);
+  return (unsigned int)(((uint64_t)timeout * 1000 + COAP_TICKS_PER_SECOND - 1) /
+                        COAP_TICKS_PER_SECOND);
 }
 
 /*
