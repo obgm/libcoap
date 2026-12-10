@@ -226,7 +226,7 @@ struct coap_lg_crcv_t {
   uint64_t state_token;  /**< state token */
   coap_pdu_t *sent_pdu;  /**< The sent pdu with all the data */
   coap_rblock_t rec_blocks; /**< list of received blocks */
-  coap_tick_t last_used; /**< Last time all data sent or 0 */
+  coap_tick_t last_used; /**< Start tick for the receive timeout */
   coap_address_t upstream; /**< Unicast IP of server if mcast client session */
   coap_lg_xmit_data_t *obs_data; /**< lg_xmit data info  if large observe request */
 };

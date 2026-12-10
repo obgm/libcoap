@@ -1008,6 +1008,65 @@ t_block_build_body_total_change(void) {
   coap_delete_binary(body);
 }
 
+static void
+check_block2_timeout(coap_tick_t deadline, coap_tick_t now,
+                     coap_tick_t remaining) {
+  coap_lg_crcv_t lg_crcv = {
+    .block_option = COAP_OPTION_BLOCK2,
+    .last_type = COAP_MESSAGE_CON,
+    .ref = 1 /* Keep the stack entry alive on expiry. */
+  };
+  coap_session_t session = {
+    .proto = COAP_PROTO_UDP,
+    .lg_crcv = &lg_crcv,
+    .ack_timeout = COAP_DEFAULT_ACK_TIMEOUT,
+    .ack_random_factor = COAP_DEFAULT_ACK_RANDOM_FACTOR,
+    .max_retransmit = COAP_DEFAULT_MAX_RETRANSMIT
+  };
+  coap_tick_t tim_rem;
+  int scheduled;
+
+  lg_crcv.last_used = deadline - COAP_MAX_TRANSMIT_WAIT_TICKS(&session);
+  coap_lock_lock(CU_FAIL_FATAL("cannot lock libcoap"));
+  scheduled = coap_block_check_lg_crcv_timeouts(&session, now, &tim_rem);
+  coap_lock_unlock();
+  CU_ASSERT_EQUAL(scheduled, remaining != 0);
+  if (remaining) {
+    CU_ASSERT_PTR_EQUAL(session.lg_crcv, &lg_crcv);
+    CU_ASSERT_EQUAL(tim_rem, remaining);
+  } else {
+    CU_ASSERT_PTR_NULL(session.lg_crcv);
+  }
+}
+
+static void
+t_block2_deadline_after_wrap(void) {
+  check_block2_timeout(1, (coap_tick_t)-1, 2);
+  check_block2_timeout(1, 0, 1);
+  check_block2_timeout(1, 1, 0);
+}
+
+static void
+t_block2_deadline_before_wrap(void) {
+  check_block2_timeout((coap_tick_t)-1, 0, 0);
+}
+
+static void
+t_block2_last_used_at_wrap(void) {
+  /* MAX_TRANSMIT_WAIT with the default session parameters. */
+  const coap_tick_t wait = 93 * COAP_TICKS_PER_SECOND;
+
+  check_block2_timeout(wait, 0, wait);
+  check_block2_timeout(wait, wait, 0);
+}
+
+static void
+t_block2_updated_after_io_sample(void) {
+  const coap_tick_t wait = 93 * COAP_TICKS_PER_SECOND;
+
+  check_block2_timeout(wait, (coap_tick_t)-1, wait + 1);
+}
+
 CU_pSuite
 t_init_block_tests(void) {
   CU_pSuite suite;
@@ -1031,6 +1090,10 @@ t_init_block_tests(void) {
   BLOCK_TEST(suite, t_block_qblock2_szx_change);
 #endif /* COAP_Q_BLOCK_SUPPORT */
   BLOCK_TEST(suite, t_block_build_body_total_change);
+  BLOCK_TEST(suite, t_block2_deadline_after_wrap);
+  BLOCK_TEST(suite, t_block2_deadline_before_wrap);
+  BLOCK_TEST(suite, t_block2_last_used_at_wrap);
+  BLOCK_TEST(suite, t_block2_updated_after_io_sample);
 #if COAP_SERVER_SUPPORT
   BLOCK_TEST(suite, t_block_response_etag);
   BLOCK_TEST(suite, t_block_echo_get_func);

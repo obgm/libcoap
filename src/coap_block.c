@@ -1842,15 +1842,15 @@ coap_block_check_lg_crcv_timeouts(coap_session_t *session, coap_tick_t now,
 #endif /* COAP_Q_BLOCK_SUPPORT */
     /* Used for Block2 and Q-Block2 */
 check_expire:
-    if (!lg_crcv->observe_set && lg_crcv->last_used &&
-        lg_crcv->last_used + partial_timeout <= now) {
+    if (!lg_crcv->observe_set &&
+        coap_ticks_le(lg_crcv->last_used + partial_timeout, now)) {
 #if COAP_Q_BLOCK_SUPPORT
 expire:
 #endif /* COAP_Q_BLOCK_SUPPORT */
       /* Expire this entry */
       LL_DELETE(session->lg_crcv, lg_crcv);
       coap_block_delete_lg_crcv(session, lg_crcv);
-    } else if (!lg_crcv->observe_set && lg_crcv->last_used) {
+    } else if (!lg_crcv->observe_set) {
       /* Delay until the lg_crcv needs to expire */
       if (*tim_rem > lg_crcv->last_used + partial_timeout - now) {
         *tim_rem = lg_crcv->last_used + partial_timeout - now;
