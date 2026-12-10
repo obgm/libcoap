@@ -2175,7 +2175,7 @@ coap_block_check_lg_srcv_timeouts(coap_session_t *session, coap_tick_t now,
 check_expire:
     if (lg_srcv->no_more_seen)
       partial_timeout = 10 * COAP_TICKS_PER_SECOND;
-    if (lg_srcv->last_used && lg_srcv->last_used + partial_timeout <= now) {
+    if (coap_ticks_le(lg_srcv->last_used + partial_timeout, now)) {
 #if COAP_Q_BLOCK_SUPPORT
 expire:
 #endif /* COAP_Q_BLOCK_SUPPORT */
@@ -2202,7 +2202,7 @@ expire:
       }
       LL_DELETE(session->lg_srcv, lg_srcv);
       coap_block_delete_lg_srcv(session, lg_srcv);
-    } else if (lg_srcv->last_used) {
+    } else {
       /* Delay until the lg_srcv needs to expire */
       if (*tim_rem > lg_srcv->last_used + partial_timeout - now) {
         *tim_rem = lg_srcv->last_used + partial_timeout - now;

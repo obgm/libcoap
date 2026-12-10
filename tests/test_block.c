@@ -1067,6 +1067,57 @@ t_block2_updated_after_io_sample(void) {
   check_block2_timeout(wait, (coap_tick_t)-1, wait + 1);
 }
 
+#if COAP_SERVER_SUPPORT
+static void
+check_block1_timeout(coap_tick_t deadline, coap_tick_t now,
+                     coap_tick_t remaining) {
+  coap_context_t context = { .lg_srcv_cnt = 1 };
+  coap_lg_srcv_t lg_srcv = {
+    .block_option = COAP_OPTION_BLOCK1,
+    .ref = 1 /* Keep the stack entry alive on expiry. */
+  };
+  coap_session_t session = {
+    .context = &context,
+    .proto = COAP_PROTO_UDP,
+    .lg_srcv = &lg_srcv,
+    .ack_timeout = COAP_DEFAULT_ACK_TIMEOUT,
+    .ack_random_factor = COAP_DEFAULT_ACK_RANDOM_FACTOR,
+    .max_retransmit = COAP_DEFAULT_MAX_RETRANSMIT
+  };
+  coap_tick_t tim_rem;
+  int scheduled;
+
+  lg_srcv.last_used = deadline - COAP_MAX_TRANSMIT_WAIT_TICKS(&session);
+  coap_lock_lock(CU_FAIL_FATAL("cannot lock libcoap"));
+  scheduled = coap_block_check_lg_srcv_timeouts(&session, now, &tim_rem);
+  coap_lock_unlock();
+  CU_ASSERT_EQUAL(scheduled, remaining != 0);
+  if (remaining) {
+    CU_ASSERT_PTR_EQUAL(session.lg_srcv, &lg_srcv);
+    CU_ASSERT_EQUAL(tim_rem, remaining);
+  } else {
+    CU_ASSERT_PTR_NULL(session.lg_srcv);
+  }
+}
+
+static void
+t_block1_deadline_at_wrap(void) {
+  check_block1_timeout(0, (coap_tick_t)-1, 1);
+  check_block1_timeout(0, 0, 0);
+  check_block1_timeout((coap_tick_t)-1, 0, 0);
+}
+
+static void
+t_block1_last_used_at_wrap(void) {
+  /* MAX_TRANSMIT_WAIT with the default session parameters. */
+  const coap_tick_t wait = 93 * COAP_TICKS_PER_SECOND;
+
+  check_block1_timeout(wait, (coap_tick_t)-1, wait + 1);
+  check_block1_timeout(wait, 0, wait);
+  check_block1_timeout(wait, wait, 0);
+}
+#endif /* COAP_SERVER_SUPPORT */
+
 CU_pSuite
 t_init_block_tests(void) {
   CU_pSuite suite;
@@ -1095,6 +1146,8 @@ t_init_block_tests(void) {
   BLOCK_TEST(suite, t_block2_last_used_at_wrap);
   BLOCK_TEST(suite, t_block2_updated_after_io_sample);
 #if COAP_SERVER_SUPPORT
+  BLOCK_TEST(suite, t_block1_deadline_at_wrap);
+  BLOCK_TEST(suite, t_block1_last_used_at_wrap);
   BLOCK_TEST(suite, t_block_response_etag);
   BLOCK_TEST(suite, t_block_echo_get_func);
   BLOCK_TEST(suite, t_block_cancel_observe_get_func);
