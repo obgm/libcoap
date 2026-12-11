@@ -1953,8 +1953,6 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
     coap_cancel_all_messages(session->context,
                              session,
                              &pdu->actual_token);
-    if (session->con_active)
-      session->con_active--;
     coap_send_ack_lkd(session, pdu);
     if (sent_pdu) {
       coap_log_oscore("Appendix B.2 retransmit pdu\n");
@@ -2134,8 +2132,6 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
     coap_cancel_all_messages(session->context,
                              session,
                              &pdu->actual_token);
-    if (session->con_active)
-      session->con_active--;
     if (!sent_pdu) {
       coap_lg_crcv_t *lg_crcv = coap_find_lg_crcv(session, pdu);
 
