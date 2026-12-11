@@ -505,6 +505,259 @@ t_block_qblock2_szx_change(void) {
 #endif /* COAP_Q_BLOCK_SUPPORT */
 
 #if COAP_SERVER_SUPPORT
+static unsigned int restart_calls;
+static uint8_t restart_token[16];
+static size_t restart_token_len;
+static uint8_t restart_body[32];
+static size_t restart_body_len;
+static int restart_observe;
+static unsigned int restart_partial_events;
+
+static int
+restart_event_handler(coap_session_t *session COAP_UNUSED, coap_event_t event) {
+  if (event == COAP_EVENT_PARTIAL_BLOCK)
+    restart_partial_events++;
+  return 0;
+}
+
+static coap_response_t
+restart_handler(coap_session_t *session COAP_UNUSED,
+                const coap_pdu_t *sent COAP_UNUSED,
+                const coap_pdu_t *received,
+                const coap_mid_t mid COAP_UNUSED) {
+  coap_bin_const_t token = coap_pdu_get_token(received);
+  coap_opt_iterator_t opt_iter;
+  const uint8_t *data;
+  size_t len, offset, total;
+
+  restart_calls++;
+  restart_token_len = token.length;
+  if (token.length <= sizeof(restart_token))
+    memcpy(restart_token, token.s, token.length);
+  restart_observe = coap_check_option(received, COAP_OPTION_OBSERVE,
+                                      &opt_iter) != NULL;
+  if (coap_get_data_large(received, &len, &data, &offset, &total)) {
+    restart_body_len = len;
+    if (len <= sizeof(restart_body))
+      memcpy(restart_body, data, len);
+  }
+  return COAP_RESPONSE_OK;
+}
+
+static coap_pdu_t *
+restart_response(coap_session_t *session, const uint8_t *token,
+                 size_t token_len, uint8_t etag, uint32_t block,
+                 int observe, uint8_t value) {
+  coap_pdu_t *pdu;
+  uint8_t buf[4], payload[16], sequence = 2;
+
+  pdu = coap_pdu_init(COAP_MESSAGE_ACK, COAP_RESPONSE_CODE(205),
+                      coap_new_message_id_lkd(session), 256);
+  if (!pdu)
+    return NULL;
+  memset(payload, value, sizeof(payload));
+  coap_add_token(pdu, token_len, token);
+  coap_add_option(pdu, COAP_OPTION_ETAG, 1, &etag);
+  if (observe)
+    coap_add_option(pdu, COAP_OPTION_OBSERVE, 1, &sequence);
+  coap_add_option(pdu, COAP_OPTION_BLOCK2,
+                  coap_encode_var_safe(buf, sizeof(buf), block), buf);
+  coap_add_option(pdu, COAP_OPTION_SIZE2,
+                  coap_encode_var_safe(buf, sizeof(buf), 32), buf);
+  coap_add_data(pdu, sizeof(payload), payload);
+  return pdu;
+}
+
+static void
+restart_get(int observe, int notification, int single_body) {
+  static const uint8_t app_token[] = { 0x51, 0x42 };
+  coap_context_t *ctx;
+  coap_session_t *session = NULL;
+  coap_address_t addr;
+  coap_pdu_t *sent = NULL, *rcvd;
+  coap_lg_crcv_t *lg;
+  coap_queue_t *queue;
+  coap_opt_iterator_t opt_iter;
+  coap_block_b_t block;
+  uint8_t token[8], old_token[8], sequence = 0;
+  size_t token_len, old_token_len;
+  int found = 0;
+
+  restart_calls = 0;
+  restart_body_len = 0;
+  restart_token_len = 0;
+  restart_observe = 0;
+  restart_partial_events = 0;
+  coap_address_init(&addr);
+  addr.size = sizeof(struct sockaddr_in6);
+  addr.addr.sin6.sin6_family = AF_INET6;
+  addr.addr.sin6.sin6_addr = in6addr_loopback;
+  addr.addr.sin6.sin6_port = htons(20014);
+  ctx = coap_new_context(NULL);
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(ctx);
+  coap_context_set_block_mode(ctx, COAP_BLOCK_USE_LIBCOAP |
+                              (single_body ? COAP_BLOCK_SINGLE_BODY : 0));
+  coap_register_response_handler(ctx, restart_handler);
+  coap_register_event_handler(ctx, restart_event_handler);
+  CU_ASSERT_PTR_NOT_NULL(coap_new_endpoint(ctx, &addr, COAP_PROTO_UDP));
+  session = coap_new_client_session(ctx, NULL, &addr, COAP_PROTO_UDP);
+  CU_ASSERT_PTR_NOT_NULL(session);
+  if (!session)
+    goto done;
+  coap_session_set_nstart(session, 20);
+  coap_lock_lock(goto done);
+  sent = coap_pdu_init(COAP_MESSAGE_CON, COAP_REQUEST_CODE_GET,
+                       coap_new_message_id_lkd(session), 256);
+  if (!sent) {
+    CU_FAIL("no request");
+    goto unlock;
+  }
+  coap_add_token(sent, sizeof(app_token), app_token);
+  if (observe)
+    coap_add_option(sent, COAP_OPTION_OBSERVE, 0, &sequence);
+  coap_add_option(sent, COAP_OPTION_URI_PATH, 1, (const uint8_t *)"x");
+  lg = coap_block_new_lg_crcv(session, sent, NULL);
+  if (!lg) {
+    CU_FAIL("no receive state");
+    goto unlock;
+  }
+  LL_PREPEND(session->lg_crcv, lg);
+
+  rcvd = restart_response(session, app_token, sizeof(app_token),
+                          1, 8, observe, 'a');
+  if (!rcvd) {
+    CU_FAIL("no first response");
+    goto unlock;
+  }
+  coap_handle_response_get_block(ctx, session, sent, rcvd, COAP_RECURSE_OK);
+  coap_delete_pdu_lkd(rcvd);
+  token_len = coap_encode_var_safe8(token, sizeof(token),
+                                    STATE_TOKEN_FULL(lg->state_token, lg->retry_counter));
+  old_token_len = token_len;
+  memcpy(old_token, token, old_token_len);
+  rcvd = restart_response(session, notification ? app_token : token,
+                          notification ? sizeof(app_token) : token_len,
+                          2, notification ? 8 : 16, notification, 'b');
+  if (!rcvd) {
+    CU_FAIL("no changed response");
+    goto unlock;
+  }
+  coap_handle_response_get_block(ctx, session, sent, rcvd, COAP_RECURSE_OK);
+  coap_delete_pdu_lkd(rcvd);
+
+  if (!single_body) {
+    CU_ASSERT(restart_partial_events == 1);
+    goto unlock;
+  }
+
+  if (notification == 2) {
+    rcvd = restart_response(session, old_token, old_token_len, 1, 16, 0, 'a');
+    if (!rcvd) {
+      CU_FAIL("no delayed response");
+      goto unlock;
+    }
+    coap_handle_response_get_block(ctx, session, sent, rcvd, COAP_RECURSE_OK);
+    coap_delete_pdu_lkd(rcvd);
+  }
+  if (!notification || notification == 2) {
+    LL_FOREACH(ctx->sendqueue, queue) {
+      if (queue->session == session &&
+          coap_get_block_b(session, queue->pdu, COAP_OPTION_BLOCK2, &block) &&
+          block.num == 0) {
+        coap_bin_const_t actual = coap_pdu_get_token(queue->pdu);
+        const uint8_t *expected = observe ? app_token : token;
+        size_t expected_len = observe ? sizeof(app_token) :
+                              coap_encode_var_safe8(token, sizeof(token),
+                                                    STATE_TOKEN_FULL(lg->state_token, lg->retry_counter));
+
+        CU_ASSERT(actual.length == expected_len);
+        if (actual.length == expected_len)
+          CU_ASSERT(memcmp(actual.s, expected, expected_len) == 0);
+        CU_ASSERT((coap_check_option(queue->pdu, COAP_OPTION_OBSERVE,
+                                     &opt_iter) != NULL) == observe);
+        found = 1;
+      }
+    }
+    CU_ASSERT(found);
+    token_len = observe ? sizeof(app_token) :
+                coap_encode_var_safe8(token, sizeof(token),
+                                      STATE_TOKEN_FULL(lg->state_token, lg->retry_counter));
+    rcvd = restart_response(session, observe ? app_token : token, token_len,
+                            2, 8, observe, 'b');
+    if (!rcvd) {
+      CU_FAIL("no restarted response");
+      goto unlock;
+    }
+    coap_handle_response_get_block(ctx, session, sent, rcvd, COAP_RECURSE_OK);
+    coap_delete_pdu_lkd(rcvd);
+  }
+
+  token_len = coap_encode_var_safe8(token, sizeof(token),
+                                    STATE_TOKEN_FULL(lg->state_token, lg->retry_counter));
+  rcvd = restart_response(session, token, token_len, 2, 16, 0, 'b');
+  if (!rcvd) {
+    CU_FAIL("no final response");
+    goto unlock;
+  }
+  coap_handle_response_get_block(ctx, session, sent, rcvd, COAP_RECURSE_OK);
+  coap_delete_pdu_lkd(rcvd);
+  CU_ASSERT(restart_calls == 1);
+  CU_ASSERT(restart_token_len == sizeof(app_token));
+  CU_ASSERT(memcmp(restart_token, app_token, sizeof(app_token)) == 0);
+  CU_ASSERT(restart_body_len == sizeof(restart_body));
+  CU_ASSERT(restart_body[0] == 'b' && restart_body[31] == 'b');
+  CU_ASSERT(restart_observe == observe);
+  if (observe) {
+    CU_ASSERT_PTR_NOT_NULL(session->lg_crcv);
+    lg = session->lg_crcv;
+    if (!lg)
+      goto unlock;
+    rcvd = restart_response(session, app_token, sizeof(app_token), 3, 8, 1, 'c');
+    if (!rcvd) {
+      CU_FAIL("no subsequent notification");
+      goto unlock;
+    }
+    coap_handle_response_get_block(ctx, session, sent, rcvd, COAP_RECURSE_OK);
+    coap_delete_pdu_lkd(rcvd);
+    token_len = coap_encode_var_safe8(token, sizeof(token),
+                                      STATE_TOKEN_FULL(lg->state_token, lg->retry_counter));
+    rcvd = restart_response(session, token, token_len, 3, 16, 0, 'c');
+    if (!rcvd) {
+      CU_FAIL("no subsequent final response");
+      goto unlock;
+    }
+    coap_handle_response_get_block(ctx, session, sent, rcvd, COAP_RECURSE_OK);
+    coap_delete_pdu_lkd(rcvd);
+    CU_ASSERT(restart_calls == 2);
+    CU_ASSERT(restart_token_len == sizeof(app_token));
+    CU_ASSERT(memcmp(restart_token, app_token, sizeof(app_token)) == 0);
+    CU_ASSERT(restart_body_len == sizeof(restart_body));
+    CU_ASSERT(restart_body[0] == 'c' && restart_body[31] == 'c');
+    CU_ASSERT(restart_observe);
+  }
+
+unlock:
+  coap_delete_pdu_lkd(sent);
+  coap_lock_unlock();
+done:
+  if (session)
+    coap_session_release(session);
+  coap_free_context(ctx);
+}
+
+static void
+t_block_restart_token(void) {
+  restart_get(0, 0, 1);
+}
+
+static void
+t_block_restart_observe(void) {
+  restart_get(1, 0, 1);
+  restart_get(1, 1, 1);
+  restart_get(1, 2, 1);
+  restart_get(1, 1, 0);
+}
+
 static coap_pdu_t *
 block1_request_payload(coap_session_t *s, coap_option_num_t opt, uint32_t blk,
                        size_t size1, const uint8_t *payload,
@@ -1149,6 +1402,8 @@ t_init_block_tests(void) {
   BLOCK_TEST(suite, t_block1_deadline_at_wrap);
   BLOCK_TEST(suite, t_block1_last_used_at_wrap);
   BLOCK_TEST(suite, t_block_response_etag);
+  BLOCK_TEST(suite, t_block_restart_token);
+  BLOCK_TEST(suite, t_block_restart_observe);
   BLOCK_TEST(suite, t_block_echo_get_func);
   BLOCK_TEST(suite, t_block_cancel_observe_get_func);
   BLOCK_TEST(suite, t_block_large_app_block_num);

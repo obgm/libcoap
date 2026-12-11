@@ -4778,9 +4778,7 @@ coap_handle_response_get_block(coap_context_t *context,
         saved_offset = offset;
 
         if (lg_crcv->initial) {
-#if COAP_Q_BLOCK_SUPPORT
 reinit:
-#endif /* COAP_Q_BLOCK_SUPPORT */
           lg_crcv->initial = 0;
           if (lg_crcv->body_data) {
             coap_delete_binary(lg_crcv->body_data);
@@ -4852,12 +4850,21 @@ reinit:
             uint64_t token = STATE_TOKEN_FULL(lg_crcv->state_token,
                                               ++lg_crcv->retry_counter);
             size_t len = coap_encode_var_safe8(buf, sizeof(token), token);
+            const uint8_t *token_data = buf;
             coap_opt_filter_t drop_options;
 
 #if COAP_Q_BLOCK_SUPPORT
             if (block_opt == COAP_OPTION_Q_BLOCK2)
               goto reinit;
 #endif /* COAP_Q_BLOCK_SUPPORT */
+
+            if (block.num == 0 &&
+                coap_check_option(rcvd, COAP_OPTION_OBSERVE, &opt_iter)) {
+              /* The new notification already contains the first block. */
+              if (!(session->block_mode & COAP_BLOCK_SINGLE_BODY))
+                coap_handle_event_lkd(context, COAP_EVENT_PARTIAL_BLOCK, session);
+              goto reinit;
+            }
 
             coap_log_warn("Data body updated during receipt - new request started\n");
             if (!(session->block_mode & COAP_BLOCK_SINGLE_BODY))
@@ -4867,11 +4874,20 @@ reinit:
             coap_delete_binary(lg_crcv->body_data);
             lg_crcv->body_data = NULL;
 
-            coap_session_new_token(session, &len, buf);
             memset(&drop_options, 0, sizeof(coap_opt_filter_t));
-            coap_option_filter_set(&drop_options, COAP_OPTION_OBSERVE);
+            if (lg_crcv->observe_set &&
+                lg_crcv->sent_pdu->code == COAP_REQUEST_CODE_GET) {
+              /* Refresh the existing observation rather than return a plain GET. */
+              len = lg_crcv->app_token->length;
+              token_data = lg_crcv->app_token->s;
+            } else {
+              /* Keep the existing restart behavior for non-GET observations. */
+              if (lg_crcv->observe_set)
+                coap_session_new_token(session, &len, buf);
+              coap_option_filter_set(&drop_options, COAP_OPTION_OBSERVE);
+            }
             coap_option_filter_set(&drop_options, COAP_OPTION_BLOCK1);
-            pdu = coap_pdu_duplicate_lkd(lg_crcv->sent_pdu, session, len, buf,
+            pdu = coap_pdu_duplicate_lkd(lg_crcv->sent_pdu, session, len, token_data,
                                          &drop_options, COAP_BOOL_FALSE);
             if (!pdu)
               goto fail_resp;
