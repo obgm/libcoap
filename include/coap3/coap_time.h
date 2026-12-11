@@ -148,11 +148,21 @@ coap_ticks_from_rt_us(uint64_t t) {
 
 #else /* !WITH_LWIP && !WITH_CONTIKI && !RIOT_VERSION */
 
+/*
+ * For POSIX builds, even 32 bit builds, coap_tick_t is 64 bits unless
+ * COAP_FORCE_TICKS_TO_UINT is set for troubleshooting 32 bit builds in
+ * various environments.
+ */
+
 /**
  * This data type represents internal timer ticks with COAP_TICKS_PER_SECOND
  * resolution.
  */
+#ifdef COAP_FORCE_TICKS_TO_UINT
+typedef unsigned int coap_tick_t;
+#else /* COAP_FORCE_TICKS_TO_UINT */
 typedef uint64_t coap_tick_t;
+#endif /* COAP_FORCE_TICKS_TO_UINT */
 
 /**
  * CoAP time in seconds since epoch.
@@ -164,7 +174,11 @@ typedef time_t coap_time_t;
  * values. This data type must have the same size in memory as coap_tick_t to
  * allow wrapping.
  */
+#ifdef COAP_FORCE_TICKS_TO_UINT
+typedef int coap_tick_diff_t;
+#else /* COAP_FORCE_TICKS_TO_UINT */
 typedef int64_t coap_tick_diff_t;
+#endif /* COAP_FORCE_TICKS_TO_UINT */
 
 /** Use ms resolution on POSIX systems */
 #define COAP_TICKS_PER_SECOND ((coap_tick_t)(1000U))
