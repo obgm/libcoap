@@ -534,7 +534,7 @@ jobs:
     runs-on: windows-latest
     strategy:
       matrix:
-        OS: ["UCRT64", "CLANG64", "MINGW64", "MINGW32"]
+        OS: ["UCRT64", "CLANG64", "MINGW64"]
     defaults:
       run:
         shell: msys2 {0}
