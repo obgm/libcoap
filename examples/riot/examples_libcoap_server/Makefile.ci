@@ -1,5 +1,6 @@
 BOARD_INSUFFICIENT_MEMORY := \
     acd52832 \
+    adafruit-metro-esp32s2 \
     airfy-beacon \
     arduino-duemilanove \
     arduino-leonardo \
@@ -40,8 +41,6 @@ BOARD_INSUFFICIENT_MEMORY := \
     e104-bt5011a-tb \
     e180-zg120b-tb \
     ek-lm4f120xl \
-    esp32s2-devkit \
-    esp32s2-lilygo-ttgo-t8 \
     esp32s2-wemos-mini \
     esp8266-esp-12x \
     esp8266-olimex-mod \
@@ -51,6 +50,7 @@ BOARD_INSUFFICIENT_MEMORY := \
     feather-m0-wifi \
     firefly \
     frdm-kl43z \
+    gba_cartridge \
     gd32vf103c-start \
     generic-cc2538-cc2592-dk \
     hamilton \
