@@ -320,6 +320,85 @@ t_proxy_dynamic_upstream(void) {
 }
 
 /*
+ * Server stickability holds a reference to the context->proxy_list entry that
+ * a client session is using.  That list is compacted when an entry is removed
+ * from it, so the references held by the other sessions have to follow the
+ * move.  Otherwise a session is left referring to whichever entry has slid
+ * into the slot, which is another client session's upstream server.
+ */
+static void
+t_proxy_entry_compaction(void) {
+  coap_proxy_server_t servers[3];
+  coap_proxy_server_list_t server_list;
+  coap_address_t addr;
+  coap_session_t *incoming[3];
+  coap_session_t *upstream[3];
+  size_t base;
+  int j;
+
+  memset(servers, 0, sizeof(servers));
+  for (j = 0; j < 3; j++) {
+    servers[j].uri.scheme = COAP_URI_SCHEME_COAP;
+    servers[j].uri.port = (uint16_t)(5781 + j);
+    servers[j].uri.host.length = 9;
+    servers[j].uri.host.s = (const uint8_t *)"127.0.0.1";
+  }
+  memset(&server_list, 0, sizeof(server_list));
+  server_list.entry = servers;
+  server_list.entry_count = 3;
+  server_list.type = COAP_PROXY_FWD_STATIC;
+
+  base = ctx->proxy_list_count;
+  coap_address_init(&addr);
+  addr.size = sizeof(struct sockaddr_in);
+  addr.addr.sin.sin_family = AF_INET;
+  addr.addr.sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+
+  /* One client session per upstream server, so one list entry each */
+  for (j = 0; j < 3; j++) {
+    coap_pdu_t *request;
+    coap_pdu_t *response;
+
+    addr.addr.sin.sin_port = htons((uint16_t)(5771 + j));
+    incoming[j] = coap_new_client_session(ctx, NULL, &addr, COAP_PROTO_UDP);
+    ReturnIf_CU_ASSERT_PTR_NOT_NULL(incoming[j]);
+    request = coap_pdu_init(COAP_MESSAGE_NON, COAP_REQUEST_CODE_GET,
+                            (coap_mid_t)(0x3330 + j), 1152);
+    response = coap_pdu_init(COAP_MESSAGE_ACK, 0,
+                             (coap_mid_t)(0x3330 + j), 1152);
+    ReturnIf_CU_ASSERT_PTR_NOT_NULL(request);
+    ReturnIf_CU_ASSERT_PTR_NOT_NULL(response);
+    coap_add_token(request, 1, (const uint8_t *)"s");
+    CU_ASSERT(coap_proxy_forward_request(incoming[j], request, response, NULL,
+                                         NULL, &server_list) == 1);
+    coap_delete_pdu(request);
+    coap_delete_pdu(response);
+    CU_ASSERT(ctx->proxy_list_count == base + (size_t)j + 1);
+    CU_ASSERT(incoming[j]->proxy_entry_idx == base + (size_t)j + 1);
+    upstream[j] = ctx->proxy_list[base + (size_t)j].ongoing;
+  }
+
+  /* The upstream server of the first entry goes away */
+  coap_lock_lock(return);
+  coap_proxy_remove_association(upstream[0], 0);
+  coap_lock_unlock();
+  CU_ASSERT(ctx->proxy_list_count == base + 2);
+
+  CU_ASSERT(incoming[0]->proxy_entry_idx == 0);
+  CU_ASSERT(incoming[1]->proxy_entry_idx == base + 1);
+  CU_ASSERT(incoming[2]->proxy_entry_idx == base + 2);
+  CU_ASSERT(ctx->proxy_list[base].ongoing == upstream[1]);
+  CU_ASSERT(ctx->proxy_list[base + 1].ongoing == upstream[2]);
+
+  for (j = 0; j < 3; j++) {
+    coap_lock_lock(return);
+    coap_proxy_remove_association(incoming[j], 0);
+    coap_lock_unlock();
+    coap_session_release(incoming[j]);
+  }
+}
+
+/*
  * The forward proxy must hand the upstream transfer its own copy of the
  * request body, not the caller's buffer, because that buffer (the reassembled
  * lg_srcv body) is freed once the incoming request has been handled while the
@@ -467,6 +546,7 @@ t_init_proxy_tests(void) {
 #if COAP_PROXY_SUPPORT
   SESSION_TEST(suite, t_proxy_remove);
   SESSION_TEST(suite, t_proxy_dynamic_upstream);
+  SESSION_TEST(suite, t_proxy_entry_compaction);
   SESSION_TEST(suite, t_proxy_body_copy);
   SESSION_TEST(suite, t_proxy_forward_etag);
 #endif /* COAP_PROXY_SUPPORT */

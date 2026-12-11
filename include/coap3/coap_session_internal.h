@@ -295,7 +295,12 @@ struct coap_session_t {
   coap_bin_const_t *req_token;    /**< Token in request pdu of coap_send_recv() */
 #endif /* COAP_CLIENT_SUPPORT */
 #if COAP_PROXY_SUPPORT
-  coap_proxy_entry_t *proxy_entry; /**< Pointer to upstream server */
+  size_t proxy_entry_idx;         /**< Index+1 into context->proxy_list of
+                                       the upstream server entry this
+                                       session is stuck to, 0 if none.
+                                       The list is realloc()ed and
+                                       compacted, so a pointer into it
+                                       cannot be held here */
   coap_proxy_server_list_t *server_list; /**< Used for proxy internal session */
 #endif /* COAP_PROXY_SUPPORT */
   uint64_t rl_ticks_per_packet;   /**< If not 0, rate limit NON to ticks per packet */

@@ -439,10 +439,9 @@ coap_proxy_get_add_list_entry(coap_session_t *incoming, coap_session_t *ongoing,
   proxy_list[proxy_list_count].track_client_session = server_list->track_client_session;
   coap_ticks(&proxy_list[proxy_list_count].last_used);
   if (incoming) {
-    incoming->proxy_entry = &proxy_list[proxy_list_count];
+    incoming->proxy_entry_idx = proxy_list_count + 1;
     if (server_list->track_client_session)
       proxy_list[proxy_list_count].incoming = incoming;
-    incoming->proxy_entry = &proxy_list[proxy_list_count];
   }
 
   context->proxy_list_count++;
@@ -473,15 +472,14 @@ coap_proxy_get_session(coap_session_t *session, const coap_pdu_t *request,
    * Not for forward-dynamic, where the upstream server is defined by
    * each request's Proxy-Uri or Proxy-Scheme options.
    */
-  if (session->proxy_entry &&
+  if (session->proxy_entry_idx &&
+      session->proxy_entry_idx <= proxy_list_count &&
       (proxy_type & COAP_PROXY_NEW_MASK) != COAP_PROXY_FWD_DYNAMIC) {
-    for (i = 0; i < proxy_list_count; i++) {
-      if (&proxy_list[i] == session->proxy_entry) {
-        if (session->proxy_entry->ongoing) {
-          memset(server_use, 0, sizeof(*server_use));
-          return session->proxy_entry;
-        }
-      }
+    coap_proxy_entry_t *proxy_entry = &proxy_list[session->proxy_entry_idx - 1];
+
+    if (proxy_entry->ongoing) {
+      memset(server_use, 0, sizeof(*server_use));
+      return proxy_entry;
     }
   }
 
@@ -555,6 +553,37 @@ coap_proxy_get_session(coap_session_t *session, const coap_pdu_t *request,
   return proxy_entry;
 }
 
+/*
+ * context->proxy_list is compacted when an entry is removed from it, so the
+ * entry index that each session holds for upstream server stickability
+ * (session->proxy_entry_idx) has to be updated to follow the compaction.
+ * Without this, a session is left stuck to whichever entry has moved into
+ * the slot, which is another session's upstream server.
+ */
+static void
+coap_proxy_drop_entry_idx(coap_session_t *session, size_t idx) {
+  if (session->proxy_entry_idx == idx)
+    session->proxy_entry_idx = 0;
+  else if (session->proxy_entry_idx > idx)
+    session->proxy_entry_idx--;
+}
+
+static void
+coap_proxy_drop_entry_refs(coap_context_t *context, size_t idx) {
+  coap_endpoint_t *ep;
+  coap_session_t *s;
+  coap_session_t *rtmp;
+
+  LL_FOREACH(context->endpoint, ep) {
+    SESSIONS_ITER(ep->sessions, s, rtmp) {
+      coap_proxy_drop_entry_idx(s, idx);
+    }
+  }
+  SESSIONS_ITER(context->sessions, s, rtmp) {
+    coap_proxy_drop_entry_idx(s, idx);
+  }
+}
+
 int
 coap_proxy_remove_association(coap_session_t *session, coap_pdu_code_t failure_code) {
 
@@ -597,6 +626,7 @@ retry:
                      coap_session_str(ongoing),
                      (void *)proxy_entry,
                      session->context->proxy_list_count - 1);
+      coap_proxy_drop_entry_refs(session->context, i + 1);
       if (proxy_list_count-i > 1) {
         memmove(&proxy_list[i],
                 &proxy_list[i+1],
