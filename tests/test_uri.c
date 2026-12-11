@@ -1186,6 +1186,34 @@ t_parse_uri36(void) {
   check_get_query(separate, 2, "a=b&c=d");
 }
 
+static void
+t_parse_uri37(void) {
+  char testpath[] = "%2U%2U/a";
+  int result;
+  coap_optlist_t *optlist_chain = NULL;
+  coap_pdu_t *pdu = NULL;
+
+  /* "%2U" is not a percent-encoding, so the segment stays as it is and
+     both path segments end up in the PDU. */
+  const uint8_t pathcheckbuf[] = {
+    0xb6, '%', '2', 'U', '%', '2', 'U', /* Uri-Path */
+    0x01, 'a'                           /* Uri-Path */
+  };
+
+  result = coap_path_into_optlist((uint8_t *)testpath, strlen(testpath),
+                                  COAP_OPTION_URI_PATH, &optlist_chain);
+  CU_ASSERT(result == 1);
+  pdu = coap_pdu_init(0, 0, 0, 128);
+  CU_ASSERT(pdu != NULL);
+  assert(pdu != NULL);
+  result = coap_add_optlist_pdu(pdu, &optlist_chain);
+  CU_ASSERT(result == 1);
+  coap_delete_optlist(optlist_chain);
+  CU_ASSERT(pdu->used_size == sizeof(pathcheckbuf));
+  CU_ASSERT_NSTRING_EQUAL(pdu->token, pathcheckbuf, pdu->used_size);
+  coap_delete_pdu(pdu);
+}
+
 CU_pSuite
 t_init_uri_tests(void) {
   CU_pSuite suite;
@@ -1243,6 +1271,7 @@ t_init_uri_tests(void) {
   URI_TEST(suite, t_parse_uri34);
   URI_TEST(suite, t_parse_uri35);
   URI_TEST(suite, t_parse_uri36);
+  URI_TEST(suite, t_parse_uri37);
 
   return suite;
 }
