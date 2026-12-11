@@ -377,6 +377,8 @@ coap_proxy_map_type(coap_proxy_t proxy_type) {
   return proxy_type;
 }
 
+static uint64_t coap_proxy_next_entry_id = 1;
+
 static coap_proxy_entry_t *
 coap_proxy_get_add_list_entry(coap_session_t *incoming, coap_session_t *ongoing,
                               coap_uri_t uri, coap_proxy_server_list_t *server_list,
@@ -396,10 +398,18 @@ coap_proxy_get_add_list_entry(coap_session_t *incoming, coap_session_t *ongoing,
         proxy_list[i].uri.scheme == uri.scheme) {
       if (!proxy_list[i].track_client_session && context->proxy_response_cb) {
         coap_ticks(&proxy_list[i].last_used);
+        if (incoming) {
+          incoming->proxy_entry = &proxy_list[i];
+          incoming->proxy_entry_id = proxy_list[i].proxy_entry_id;
+        }
         return &proxy_list[i];
       } else {
         if (proxy_list[i].incoming == incoming) {
           coap_ticks(&proxy_list[i].last_used);
+          if (incoming) {
+            incoming->proxy_entry = &proxy_list[i];
+            incoming->proxy_entry_id = proxy_list[i].proxy_entry_id;
+          }
           return &proxy_list[i];
         }
       }
@@ -434,15 +444,16 @@ coap_proxy_get_add_list_entry(coap_session_t *incoming, coap_session_t *ongoing,
   proxy_list[proxy_list_count].uri.query.length = 0;
 
   proxy_list[proxy_list_count].ongoing = ongoing;
+  proxy_list[proxy_list_count].proxy_entry_id = coap_proxy_next_entry_id++;
   proxy_list[proxy_list_count].idle_timeout_ticks = server_list->idle_timeout_secs *
                                                     COAP_TICKS_PER_SECOND;
   proxy_list[proxy_list_count].track_client_session = server_list->track_client_session;
   coap_ticks(&proxy_list[proxy_list_count].last_used);
   if (incoming) {
     incoming->proxy_entry = &proxy_list[proxy_list_count];
+    incoming->proxy_entry_id = proxy_list[proxy_list_count].proxy_entry_id;
     if (server_list->track_client_session)
       proxy_list[proxy_list_count].incoming = incoming;
-    incoming->proxy_entry = &proxy_list[proxy_list_count];
   }
 
   context->proxy_list_count++;
@@ -477,7 +488,10 @@ coap_proxy_get_session(coap_session_t *session, const coap_pdu_t *request,
       (proxy_type & COAP_PROXY_NEW_MASK) != COAP_PROXY_FWD_DYNAMIC) {
     for (i = 0; i < proxy_list_count; i++) {
       if (&proxy_list[i] == session->proxy_entry) {
-        if (session->proxy_entry->ongoing) {
+        if (session->proxy_entry->ongoing &&
+            /* proxy_list is memmove-shifted when an entry is removed, so the
+               cached pointer may alias a different entry - verify the id */
+            session->proxy_entry->proxy_entry_id == session->proxy_entry_id) {
           memset(server_use, 0, sizeof(*server_use));
           return session->proxy_entry;
         }

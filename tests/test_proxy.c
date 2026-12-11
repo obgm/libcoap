@@ -254,6 +254,161 @@ t_proxy_remove(void) {
 }
 
 /*
+ * When a proxy entry is removed from proxy_list (which is memmove shifted),
+ * the proxy_entry pointer cached in the client sessions must not silently
+ * alias the entry that shifted into that slot - the next request would
+ * otherwise be forwarded on the wrong upstream server.
+ */
+static int
+t_proxy_static_request(coap_session_t *req_session, uint16_t mid,
+                       coap_proxy_server_list_t *server_list) {
+  coap_pdu_t *request = coap_pdu_init(COAP_MESSAGE_NON, COAP_REQUEST_CODE_GET,
+                                      mid, 1152);
+  coap_pdu_t *response = coap_pdu_init(COAP_MESSAGE_ACK, 0, mid, 1152);
+  int ret;
+
+  if (!request || !response)
+    return 0;
+  coap_add_token(request, 1, (const uint8_t *)"s");
+  ret = coap_proxy_forward_request(req_session, request, response, NULL,
+                                   NULL, server_list) == 1;
+  coap_delete_pdu(request);
+  coap_delete_pdu(response);
+  return ret;
+}
+
+static void
+t_proxy_stale_entry(void) {
+  static coap_proxy_server_t servers[2];
+  static uint8_t host[] = "127.0.0.1";
+  coap_proxy_server_list_t server_list;
+  coap_address_t addr;
+  coap_session_t *s1;
+  coap_session_t *s2;
+  coap_session_t *ongoing;
+  coap_pdu_t *request;
+  coap_pdu_t *response;
+  int landed_5688 = 0;
+  int landed_5689 = 0;
+  coap_proxy_req_t *proxy_req;
+  size_t i;
+  size_t base;
+  size_t i1 = (size_t)-1;
+  size_t i2 = (size_t)-1;
+
+  memset(servers, 0, sizeof(servers));
+  for (i = 0; i < 2; i++) {
+    servers[i].uri.host.s = host;
+    servers[i].uri.host.length = sizeof(host) - 1;
+    servers[i].uri.port = (uint16_t)(5688 + i);
+    servers[i].uri.scheme = COAP_URI_SCHEME_COAP;
+  }
+  memset(&server_list, 0, sizeof(server_list));
+  server_list.type = COAP_PROXY_FWD_STATIC;
+  server_list.track_client_session = 1;
+  server_list.entry = servers;
+  server_list.entry_count = 2;
+
+  coap_address_init(&addr);
+  addr.size = sizeof(struct sockaddr_in);
+  addr.addr.sin.sin_family = AF_INET;
+  addr.addr.sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  addr.addr.sin.sin_port = htons(5696);
+  s1 = coap_new_client_session(ctx, NULL, &addr, COAP_PROTO_UDP);
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(s1);
+  s2 = coap_new_client_session(ctx, NULL, &addr, COAP_PROTO_UDP);
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(s2);
+
+  /*
+   * next_entry starts at 0 and is incremented before use, so s1's first
+   * request goes to server[1] (port 5689) and is cached. The stickiness
+   * fast path would reuse that entry for a second s1 request, so s2 is
+   * the second client: it gets server[0] (port 5688). Earlier tests in
+   * this suite may already have left entries in ctx->proxy_list, so
+   * only the count delta and incoming pointers are checked.
+   */
+  base = ctx->proxy_list_count;
+  CU_ASSERT(t_proxy_static_request(s1, 0x1234, &server_list));
+  CU_ASSERT(t_proxy_static_request(s2, 0x1235, &server_list));
+  CU_ASSERT(ctx->proxy_list_count == base + 2);
+  /*
+   * Adding s2's entry may have realloc()ed proxy_list, so s1->proxy_entry
+   * must not be dereferenced here; s1's upstream is checked via the list.
+   */
+  CU_ASSERT_PTR_NOT_NULL(s1->proxy_entry);
+
+  for (i = 0; i < ctx->proxy_list_count; i++) {
+    if (ctx->proxy_list[i].incoming == s1 &&
+        ctx->proxy_list[i].uri.port == 5689)
+      i1 = i;
+    if (ctx->proxy_list[i].incoming == s2 &&
+        ctx->proxy_list[i].uri.port == 5688)
+      i2 = i;
+  }
+  CU_ASSERT(i1 != (size_t)-1);
+  CU_ASSERT(i2 != (size_t)-1);
+  /* s2 must sit immediately after s1 so removing s1 shifts s2 into that slot */
+  CU_ASSERT(i1 + 1 == i2);
+  if (i1 == (size_t)-1 || i2 != i1 + 1)
+    return;
+  /*
+   * Adding s2 may realloc and move proxy_list, leaving s1->proxy_entry
+   * pointing at the old allocation. Re-bind the cache to the live slot
+   * so the test covers the memmove-shift case, which is how the cache
+   * looks when the array has not moved.
+   */
+  s1->proxy_entry = &ctx->proxy_list[i1];
+  s1->proxy_entry_id = ctx->proxy_list[i1].proxy_entry_id;
+
+  /* Remove s1's port 5689 entry, as the timeout loop does */
+  ongoing = ctx->proxy_list[i1].ongoing;
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(ongoing);
+  coap_lock_lock(return);
+  CU_ASSERT(coap_proxy_remove_association(ongoing, 0) == 1);
+  coap_lock_unlock();
+  CU_ASSERT(ctx->proxy_list_count == base + 1);
+  /* The cached pointer still names that slot, which now holds s2's entry */
+  CU_ASSERT_PTR_NOT_NULL(s1->proxy_entry);
+  if (s1->proxy_entry)
+    CU_ASSERT(s1->proxy_entry->uri.port == 5688);
+
+  /*
+   * s1 sends its next request. The cached proxy_entry now aliases s2's
+   * port 5688 entry; the request must not be forwarded on that entry.
+   * After the stale pointer is rejected, round-robin next_entry selects
+   * server[1] (port 5689) again.
+   */
+  request = coap_pdu_init(COAP_MESSAGE_NON, COAP_REQUEST_CODE_GET, 0x1236, 1152);
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(request);
+  response = coap_pdu_init(COAP_MESSAGE_ACK, 0, 0x1236, 1152);
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(response);
+  coap_add_token(request, 1, (const uint8_t *)"s");
+  CU_ASSERT(coap_proxy_forward_request(s1, request, response, NULL,
+                                       NULL, &server_list) == 1);
+  for (i = 0; i < ctx->proxy_list_count; i++) {
+    LL_FOREACH(ctx->proxy_list[i].proxy_req, proxy_req) {
+      if (proxy_req->incoming == s1) {
+        if (ctx->proxy_list[i].uri.port == 5688)
+          landed_5688 = 1;
+        if (ctx->proxy_list[i].uri.port == 5689)
+          landed_5689 = 1;
+      }
+    }
+  }
+  CU_ASSERT(landed_5688 == 0);
+  CU_ASSERT(landed_5689 == 1);
+  coap_delete_pdu(request);
+  coap_delete_pdu(response);
+
+  coap_lock_lock(return);
+  coap_proxy_remove_association(s1, 0);
+  coap_proxy_remove_association(s2, 0);
+  coap_lock_unlock();
+  coap_session_release(s1);
+  coap_session_release(s2);
+}
+
+/*
  * A forward-dynamic proxy must send each request to the upstream server
  * given in its Proxy-Uri, not to the server an earlier request from the
  * same client session went to.
@@ -466,6 +621,7 @@ t_init_proxy_tests(void) {
   SESSION_TEST(suite, t_proxy_508_hop_limit);
 #if COAP_PROXY_SUPPORT
   SESSION_TEST(suite, t_proxy_remove);
+  SESSION_TEST(suite, t_proxy_stale_entry);
   SESSION_TEST(suite, t_proxy_dynamic_upstream);
   SESSION_TEST(suite, t_proxy_body_copy);
   SESSION_TEST(suite, t_proxy_forward_etag);
