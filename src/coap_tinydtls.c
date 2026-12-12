@@ -56,9 +56,6 @@ typedef struct coap_tiny_context_t {
 #error Neither DTLS_PSK or DTLS_ECC defined
 #endif /* ! DTLS_PSK && ! DTLS_ECC */
 
-static dtls_tick_t dtls_tick_0 = 0;
-static coap_tick_t coap_tick_0 = 0;
-
 int
 coap_dtls_is_supported(void) {
   return 1;
@@ -181,8 +178,6 @@ dtls_logging(log_t d_level, const char *message) {
 void
 coap_dtls_startup(void) {
   dtls_init();
-  dtls_ticks(&dtls_tick_0);
-  coap_ticks(&coap_tick_0);
 #ifdef HAVE_DTLS_SET_LOG_HANDLER
   /* Valid after TinyDTLS submodule has been updated */
   dtls_set_log_handler(dtls_logging);
@@ -950,13 +945,18 @@ coap_dtls_is_context_timeout(void) {
 coap_tick_t
 coap_dtls_get_context_timeout(void *tiny_context) {
   clock_time_t next = 0;
+  dtls_tick_t dtls_now = 0;
+  coap_tick_t coap_now = 0;
   coap_tiny_context_t *t_context = (coap_tiny_context_t *)tiny_context;
   dtls_context_t *dtls_context = t_context ? t_context->dtls_context : NULL;
-  if (tiny_context)
+  if (tiny_context) {
+    dtls_ticks(&dtls_now);
+    coap_ticks(&coap_now);
     dtls_check_retransmit(dtls_context, &next);
+  }
   if (next > 0)
-    return ((coap_tick_t)(next - dtls_tick_0)) * COAP_TICKS_PER_SECOND / DTLS_TICKS_PER_SECOND +
-           coap_tick_0;
+    return (coap_tick_t)((uint64_t)(clock_time_t)(next - dtls_now) *
+                         COAP_TICKS_PER_SECOND / DTLS_TICKS_PER_SECOND) + coap_now;
   return 0;
 }
 

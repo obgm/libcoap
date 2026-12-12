@@ -2189,6 +2189,7 @@ coap_dtls_new_gnutls_env(coap_session_t *c_session, int type) {
     return NULL;
 
   memset(g_env, 0, sizeof(coap_gnutls_env_t));
+  coap_ticks(&g_env->last_timeout);
 
   G_CHECK(gnutls_init(&g_env->g_session, flags), "gnutls_init");
 
@@ -2543,7 +2544,7 @@ coap_dtls_get_timeout(coap_session_t *c_session, coap_tick_t now) {
        * (e.g. duplicate Client Hello), but last_transmit does not get updated
        * when gnutls_handshake() is called and there is 'nothing' to resend.
        */
-      if (g_env->last_timeout + COAP_DTLS_RETRANSMIT_COAP_TICKS > now)
+      if (coap_ticks_gt(g_env->last_timeout + COAP_DTLS_RETRANSMIT_COAP_TICKS, now))
         return g_env->last_timeout + COAP_DTLS_RETRANSMIT_COAP_TICKS;
     }
     /* Reset for the next time */
