@@ -540,11 +540,11 @@ coap_host_is_llc(const coap_str_const_t *host) {
 
 /**
  * Decodes percent-encoded characters while copying the string @p seg
- * of size @p length to @p buf. The caller of this function must
- * ensure that the percent-encodings are correct (i.e. the character
- * '%' is always followed by two hex digits. and that @p buf provides
- * sufficient space to hold the result. This function is supposed to
- * be called by make_decoded_option() only.
+ * of size @p length to @p buf. A '%' that is not followed by two hex
+ * digits is not a percent-encoding and is copied as it is. The caller
+ * of this function must ensure that @p buf provides sufficient space
+ * to hold the result. This function is supposed to be called by
+ * make_decoded_option() only.
  *
  * @param seg     The segment to decode and copy.
  * @param length  Length of @p seg.
@@ -556,9 +556,8 @@ decode_segment(const uint8_t *seg, size_t length, unsigned char *buf) {
   while (length) {
     length--;
 
-    if (*seg == '%') {
-      if (length < 2)
-        return;
+    if (*seg == '%' && length >= 2 &&
+        isxdigit(seg[1]) && isxdigit(seg[2])) {
       *buf = (hexchar_to_dec(seg[1]) << 4) + hexchar_to_dec(seg[2]);
 
       seg += 2;
