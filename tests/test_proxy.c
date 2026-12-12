@@ -163,6 +163,122 @@ t_proxy_forward_etag(void) {
   check_proxy_forward_etag(COAP_RESPONSE_CODE_VALID);
 }
 
+static int
+t_proxy_timeouts_at(coap_context_t *proxy, coap_tick_t now, coap_tick_t *tim_rem) {
+  int pending;
+
+  coap_lock_lock(CU_FAIL_FATAL("cannot lock libcoap"));
+  pending = coap_proxy_check_timeouts(proxy, now, tim_rem);
+  coap_lock_unlock();
+  return pending;
+}
+
+static void
+t_proxy_timeout_wrap(void) {
+  const coap_tick_t start = (coap_tick_t)0 - COAP_TICKS_PER_SECOND;
+  const coap_tick_t now = start + COAP_TICKS_PER_SECOND / 2;
+  coap_proxy_server_list_t servers = { 0 };
+  coap_context_t *proxy = coap_new_context(NULL);
+  coap_session_t *downstream;
+  coap_proxy_entry_t *entry;
+  coap_pdu_t *request;
+  coap_pdu_t *ack = NULL;
+  coap_tick_t wait = 0;
+  coap_tick_t tim_rem = 0;
+
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(proxy);
+  downstream = coap_new_client_session(proxy, NULL,
+                                       coap_session_get_addr_remote(session),
+                                       COAP_PROTO_UDP);
+  request = t_proxy_request("coap://[::1]/wrap");
+  if (downstream)
+    ack = coap_new_pdu(COAP_MESSAGE_ACK, 0, downstream);
+  CU_ASSERT(request && ack);
+  servers.type = COAP_PROXY_FWD_DYNAMIC;
+  servers.idle_timeout_secs = 10;
+  if (request && ack) {
+    coap_pdu_set_type(request, COAP_MESSAGE_CON);
+    CU_ASSERT(coap_proxy_forward_request(downstream, request, ack, NULL,
+                                         NULL, &servers));
+  }
+  entry = proxy->proxy_list;
+  CU_ASSERT(entry && entry->ongoing);
+  if (entry && entry->ongoing) {
+    wait = COAP_MAX_TRANSMIT_WAIT_TICKS(entry->ongoing);
+    entry->req_start_ticks = start;
+    CU_ASSERT(t_proxy_timeouts_at(proxy, now, &tim_rem));
+    CU_ASSERT_EQUAL(tim_rem, wait - COAP_TICKS_PER_SECOND / 2);
+    CU_ASSERT_EQUAL(proxy->proxy_list_count, 1);
+  }
+  if (entry && proxy->proxy_list_count == 1) {
+    entry->req_start_ticks = 0;
+    entry->last_used = start;
+    CU_ASSERT(t_proxy_timeouts_at(proxy, now, &tim_rem));
+    CU_ASSERT_EQUAL(tim_rem, 10 * COAP_TICKS_PER_SECOND - COAP_TICKS_PER_SECOND / 2);
+    CU_ASSERT_EQUAL(proxy->proxy_list_count, 1);
+  }
+  coap_delete_pdu(ack);
+  coap_delete_pdu(request);
+  coap_session_release(downstream);
+  coap_free_context(proxy);
+}
+
+static coap_pdu_t *
+t_proxy_pass_response(coap_session_t *s COAP_UNUSED,
+                      const coap_pdu_t *sent COAP_UNUSED,
+                      coap_pdu_t *received,
+                      coap_cache_key_t *cache_key COAP_UNUSED) {
+  return received;
+}
+
+static void
+t_proxy_cache_expire_wrap(void) {
+  coap_proxy_server_list_t servers = { 0 };
+  coap_context_t *proxy = coap_new_context(NULL);
+  coap_session_t *downstream;
+  coap_proxy_entry_t *entry = NULL;
+  coap_proxy_req_t *proxy_req = NULL;
+  coap_pdu_t *request = NULL;
+  coap_pdu_t *notify = NULL;
+  coap_pdu_t *ack = NULL;
+
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(proxy);
+  request = t_proxy_request("coap://[::1]/obs");
+  coap_register_proxy_response_handler(proxy, t_proxy_pass_response);
+  downstream = coap_new_client_session(proxy, NULL,
+                                       coap_session_get_addr_remote(session),
+                                       COAP_PROTO_UDP);
+  if (downstream)
+    ack = coap_new_pdu(COAP_MESSAGE_ACK, 0, downstream);
+  CU_ASSERT(request && ack);
+  servers.type = COAP_PROXY_FWD_DYNAMIC;
+  if (request && ack && coap_add_option(request, COAP_OPTION_OBSERVE, 0, NULL) &&
+      coap_proxy_forward_request(downstream, request, ack, NULL, NULL, &servers)) {
+    entry = proxy->proxy_list;
+    proxy_req = entry->proxy_req;
+    notify = coap_new_pdu(COAP_MESSAGE_NON, COAP_RESPONSE_CODE_CONTENT, entry->ongoing);
+  }
+  CU_ASSERT_PTR_NOT_NULL(notify);
+  if (notify) {
+    coap_add_token(notify, proxy_req->token_used->length, proxy_req->token_used->s);
+    coap_add_option(notify, COAP_OPTION_OBSERVE, 1, (const uint8_t *)"\x02");
+    coap_lock_lock(CU_FAIL_FATAL("cannot lock libcoap"));
+    coap_proxy_process_incoming(entry->ongoing, notify, NULL, proxy_req, entry);
+    coap_lock_unlock();
+    CU_ASSERT_PTR_NOT_NULL(proxy_req->proxy_cache);
+  }
+  if (proxy_req && proxy_req->proxy_cache) {
+    proxy_req->proxy_cache->expire = (coap_tick_t)0 - 10 * COAP_TICKS_PER_SECOND;
+    CU_ASSERT(coap_proxy_forward_request(downstream, request, ack, NULL, NULL, &servers));
+    CU_ASSERT(entry->proxy_req && !entry->proxy_req->proxy_cache);
+  }
+  coap_delete_pdu(notify);
+  coap_delete_pdu(ack);
+  coap_delete_pdu(request);
+  coap_session_release(downstream);
+  coap_free_context(proxy);
+}
+
 /*
  * Removing a tracked client session must drop its proxy requests from
  * every proxy entry, not just from the first one that tracks it.
@@ -469,6 +585,8 @@ t_init_proxy_tests(void) {
   SESSION_TEST(suite, t_proxy_dynamic_upstream);
   SESSION_TEST(suite, t_proxy_body_copy);
   SESSION_TEST(suite, t_proxy_forward_etag);
+  SESSION_TEST(suite, t_proxy_timeout_wrap);
+  SESSION_TEST(suite, t_proxy_cache_expire_wrap);
 #endif /* COAP_PROXY_SUPPORT */
 
   return suite;

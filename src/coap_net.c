@@ -2541,7 +2541,7 @@ coap_send_recv_lkd(coap_session_t *session, coap_pdu_t *request_pdu,
     /* timeout_ms is for timeout between specific request and response */
     coap_ticks(&now);
     ticks_so_far = now - session->last_rx_tx;
-    time_so_far_ms = (uint32_t)((ticks_so_far * 1000) / COAP_TICKS_PER_SECOND);
+    time_so_far_ms = (uint32_t)(((uint64_t)ticks_so_far * 1000) / COAP_TICKS_PER_SECOND);
     if (time_so_far_ms >= timeout_ms) {
       rem_timeout = 0;
     } else {
@@ -2551,7 +2551,7 @@ coap_send_recv_lkd(coap_session_t *session, coap_pdu_t *request_pdu,
       /* To pick up on (D)TLS setup issues */
       coap_ticks(&now);
       ticks_so_far = now - start;
-      time_so_far_ms = (uint32_t)((ticks_so_far * 1000) / COAP_TICKS_PER_SECOND);
+      time_so_far_ms = (uint32_t)(((uint64_t)ticks_so_far * 1000) / COAP_TICKS_PER_SECOND);
       if (time_so_far_ms >= timeout_ms) {
         rem_timeout = 0;
       } else {
@@ -2563,7 +2563,7 @@ coap_send_recv_lkd(coap_session_t *session, coap_pdu_t *request_pdu,
   if (rem_timeout) {
     coap_ticks(&now);
     ticks_so_far = now - start;
-    time_so_far_ms = (uint32_t)((ticks_so_far * 1000) / COAP_TICKS_PER_SECOND);
+    time_so_far_ms = (uint32_t)(((uint64_t)ticks_so_far * 1000) / COAP_TICKS_PER_SECOND);
     ret = time_so_far_ms;
     /* Give PDU to user who will be calling coap_delete_pdu() */
     *response_pdu = session->resp_pdu;
@@ -4009,7 +4009,7 @@ handle_request(coap_context_t *context, coap_session_t *session, coap_pdu_t *pdu
     coap_tick_t now;
 
     coap_ticks(&now);
-    if (async->delay == 0 || async->delay > now) {
+    if (async->delay == 0 || coap_ticks_gt(async->delay, now)) {
       /* re-transmit missing ACK (only if CON) */
       coap_log_info("Retransmit async response\n");
       coap_send_ack_lkd(session, pdu);
@@ -5164,7 +5164,7 @@ coap_dispatch_pdu(coap_context_t *context, coap_session_t *session,
           coap_tick_t now;
 
           coap_ticks(&now);
-          if (dup_async->delay == 0 || dup_async->delay > now) {
+          if (dup_async->delay == 0 || coap_ticks_gt(dup_async->delay, now)) {
             coap_log_info("Duplicate request, async response pending\n");
             coap_send_ack_lkd(session, pdu);
             goto finish;
@@ -5503,7 +5503,8 @@ coap_dispatch_pdu(coap_context_t *context, coap_session_t *session,
             if (COAP_PROTO_NOT_RELIABLE(session->proto)) {
               coap_tick_t now;
               coap_ticks(&now);
-              if (session->last_tx_rst + COAP_TICKS_PER_SECOND/4 < now) {
+              if (session->last_tx_rst == 0 ||
+                  coap_ticks_lt(session->last_tx_rst + COAP_TICKS_PER_SECOND / 4, now)) {
                 coap_send_message_type_lkd(session, pdu, COAP_MESSAGE_RST);
                 session->last_tx_rst = now;
               }
@@ -5785,7 +5786,7 @@ coap_check_async(coap_context_t *context, coap_tick_t now, coap_tick_t *tim_rem)
   context->async_state_traversing = 1;
   LL_FOREACH_SAFE(context->async_state, async, tmp) {
     if (async->delay != 0 && !async->session->is_rate_limiting) {
-      if (async->delay <= now) {
+      if (coap_ticks_le(async->delay, now)) {
         coap_session_t *session = async->session;
 
         coap_session_hold_lkd(session);

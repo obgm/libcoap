@@ -351,7 +351,7 @@ coap_expire_cache_entries(coap_context_t *ctx) {
   coap_ticks(&now);
   HASH_ITER(hh, ctx->cache, cp, ctmp) {
     if (cp->idle_timeout > 0) {
-      if (cp->expire_ticks <= now) {
+      if (coap_ticks_le(cp->expire_ticks, now)) {
         coap_delete_cache_entry(ctx, cp);
       }
     }

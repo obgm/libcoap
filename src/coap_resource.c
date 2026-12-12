@@ -1282,8 +1282,7 @@ coap_notify_observers(coap_context_t *context, coap_resource_t *r,
       }
       coap_ticks(&now);
       if (obs->session->lg_xmit && obs->session->lg_xmit->last_all_sent == 0 &&
-          obs->session->lg_xmit->last_obs &&
-          (obs->session->lg_xmit->last_obs + 2*COAP_TICKS_PER_SECOND) > now) {
+          coap_ticks_gt(obs->session->lg_xmit->last_obs + 2 * COAP_TICKS_PER_SECOND, now)) {
         /* Waiting for the previous blocked unsolicited response to finish */
         goto next_one_fail;
       }

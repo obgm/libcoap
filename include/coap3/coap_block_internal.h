@@ -187,7 +187,7 @@ struct coap_lg_xmit_t {
   coap_tick_t last_payload; /**< Last time MAX_PAYLOAD was sent or 0 */
   coap_tick_t last_sent; /**< Last time any data sent */
   coap_tick_t last_all_sent; /**< Last time all data sent or 0 */
-  coap_tick_t last_obs; /**< Last time used (Observe tracking) or 0 */
+  coap_tick_t last_obs; /**< Last time used (Observe tracking) */
 #if COAP_Q_BLOCK_SUPPORT
   coap_tick_t non_timeout_random_ticks; /** Used for Q-Block */
   coap_rblock_t send_blocks; /**< list of blocks still to send */

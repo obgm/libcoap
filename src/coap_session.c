@@ -1404,16 +1404,16 @@ coap_endpoint_get_session(coap_endpoint_t *endpoint,
 #endif /* COAP_CLIENT_SUPPORT */
           session->type == COAP_SESSION_TYPE_SERVER) {
         ++num_idle;
-        if (oldest==NULL || session->last_rx_tx < oldest->last_rx_tx)
+        if (oldest == NULL || coap_ticks_lt(session->last_rx_tx, oldest->last_rx_tx))
           oldest = session;
 
         if (session->state == COAP_SESSION_STATE_HANDSHAKE) {
           ++num_hs;
           /* See if this is a partial (D)TLS session set up
              which needs to be cleared down to prevent DOS */
-          if ((session->last_rx_tx + COAP_PARTIAL_SESSION_TIMEOUT_TICKS) < now) {
+          if (coap_ticks_lt(session->last_rx_tx + COAP_PARTIAL_SESSION_TIMEOUT_TICKS, now)) {
             if (oldest_hs == NULL ||
-                session->last_rx_tx < oldest_hs->last_rx_tx)
+                coap_ticks_lt(session->last_rx_tx, oldest_hs->last_rx_tx))
               oldest_hs = session;
           }
         }
@@ -1421,9 +1421,9 @@ coap_endpoint_get_session(coap_endpoint_t *endpoint,
         ++num_hs;
         /* See if this is a partial (D)TLS session set up for Client Hello
            which needs to be cleared down to prevent DOS */
-        if ((session->last_rx_tx + COAP_PARTIAL_SESSION_TIMEOUT_TICKS) < now) {
+        if (coap_ticks_lt(session->last_rx_tx + COAP_PARTIAL_SESSION_TIMEOUT_TICKS, now)) {
           if (oldest_hs == NULL ||
-              session->last_rx_tx < oldest_hs->last_rx_tx)
+              coap_ticks_lt(session->last_rx_tx, oldest_hs->last_rx_tx))
             oldest_hs = session;
         }
       }
