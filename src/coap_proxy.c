@@ -201,7 +201,7 @@ coap_proxy_check_timeouts(coap_context_t *context, coap_tick_t now,
         coap_tick_t timeout_time;
 
         timeout_time = proxy_entry->req_start_ticks + COAP_MAX_TRANSMIT_WAIT_TICKS(proxy_entry->ongoing);
-        if (timeout_time <= now) {
+        if (coap_ticks_le(timeout_time, now)) {
           /* Forward request has timed out */
           coap_queue_t *sent = NULL;
 
@@ -220,7 +220,7 @@ coap_proxy_check_timeouts(coap_context_t *context, coap_tick_t now,
           }
         }
       } else if (proxy_entry->idle_timeout_ticks) {
-        if (proxy_entry->last_used + proxy_entry->idle_timeout_ticks <= now) {
+        if (coap_ticks_le(proxy_entry->last_used + proxy_entry->idle_timeout_ticks, now)) {
           /* Drop session to upstream server (which may remove proxy entry) */
           if (coap_proxy_remove_association(proxy_entry->ongoing, 0)) {
             i--;
@@ -1068,7 +1068,7 @@ coap_proxy_forward_request_lkd(coap_session_t *session,
           }
         } else if (observe_action == COAP_OBSERVE_ESTABLISH) {
           /* Client must be re-registering */
-          if (proxy_cache && (proxy_cache->expire + COAP_TICKS_PER_SECOND) < now) {
+          if (proxy_cache && coap_ticks_lt(proxy_cache->expire + COAP_TICKS_PER_SECOND, now)) {
             /* Need to get an updated rsp_pdu */
             coap_proxy_del_req(proxy_entry, proxy_req);
             proxy_req = NULL;
@@ -1078,7 +1078,7 @@ coap_proxy_forward_request_lkd(coap_session_t *session,
           }
         }
       } else {
-        if (proxy_cache && (proxy_cache->expire + COAP_TICKS_PER_SECOND) < now) {
+        if (proxy_cache && coap_ticks_lt(proxy_cache->expire + COAP_TICKS_PER_SECOND, now)) {
           /* Need to get an updated rsp_pdu */
           coap_proxy_del_req(proxy_entry, proxy_req);
           proxy_req = NULL;
@@ -1283,7 +1283,7 @@ return_cached_info:
                  coap_session_str(session),
                  proxy_cache->ref);
   coap_proxy_log_entry(session, request, &proxy_cache->rsp_pdu->actual_token,  "rspc");
-  if (now < proxy_cache->expire) {
+  if (coap_ticks_lt(now, proxy_cache->expire)) {
     new_maxage = (uint32_t)((proxy_cache->expire - now) / COAP_TICKS_PER_SECOND);
     if (new_maxage == 0)
       new_maxage = 1;
