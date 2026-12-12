@@ -1118,6 +1118,225 @@ t_block1_last_used_at_wrap(void) {
 }
 #endif /* COAP_SERVER_SUPPORT */
 
+static void
+check_lg_xmit_timeout(int all_sent, coap_tick_t deadline, coap_tick_t now,
+                      coap_tick_t remaining) {
+  coap_context_t context;
+  coap_pdu_t sent_pdu = {
+    .type = COAP_MESSAGE_CON,
+    .code = COAP_RESPONSE_CODE(205)
+  };
+  coap_lg_xmit_t lg_xmit = {
+    .sent_pdu = &sent_pdu,
+    .ref = 1 /* Keep the stack entry alive on expiry. */
+  };
+  coap_session_t session = {
+    .proto = COAP_PROTO_UDP,
+    .context = &context,
+    .lg_xmit = &lg_xmit,
+    .ack_timeout = COAP_DEFAULT_ACK_TIMEOUT,
+    .ack_random_factor = COAP_DEFAULT_ACK_RANDOM_FACTOR,
+    .max_retransmit = COAP_DEFAULT_MAX_RETRANSMIT,
+#if COAP_Q_BLOCK_SUPPORT
+    .non_timeout = COAP_DEFAULT_NON_TIMEOUT,
+#endif /* COAP_Q_BLOCK_SUPPORT */
+  };
+#if COAP_Q_BLOCK_SUPPORT
+  const coap_tick_t idle = 8 * COAP_NON_TIMEOUT_TICKS(&session);
+#else /* ! COAP_Q_BLOCK_SUPPORT */
+  const coap_tick_t idle = 8 * COAP_TICKS_PER_SECOND;
+#endif /* ! COAP_Q_BLOCK_SUPPORT */
+  coap_tick_t tim_rem;
+  int scheduled;
+
+  memset(&context, 0, sizeof(context));
+  if (all_sent)
+    lg_xmit.last_all_sent = deadline - idle;
+  else
+    lg_xmit.last_sent = deadline - COAP_MAX_TRANSMIT_WAIT_TICKS(&session);
+  coap_lock_lock(CU_FAIL_FATAL("cannot lock libcoap"));
+  scheduled = coap_block_check_lg_xmit_timeouts(&session, now, &tim_rem);
+  coap_lock_unlock();
+  CU_ASSERT_EQUAL(scheduled, remaining != 0);
+  if (remaining) {
+    CU_ASSERT_PTR_EQUAL(session.lg_xmit, &lg_xmit);
+    CU_ASSERT_EQUAL(tim_rem, remaining);
+  } else {
+    CU_ASSERT_PTR_NULL(session.lg_xmit);
+  }
+}
+
+static void
+t_block_lg_xmit_all_sent_wrap(void) {
+  check_lg_xmit_timeout(1, 1, (coap_tick_t)-1, 2);
+  check_lg_xmit_timeout(1, 1, 0, 1);
+  check_lg_xmit_timeout(1, 1, 1, 0);
+  check_lg_xmit_timeout(1, (coap_tick_t)-1, 0, 0);
+}
+
+static void
+t_block_lg_xmit_partial_wrap(void) {
+  /* MAX_TRANSMIT_WAIT with the default session parameters. */
+  const coap_tick_t wait = 93 * COAP_TICKS_PER_SECOND;
+
+  check_lg_xmit_timeout(0, 1, (coap_tick_t)-1, 2);
+  check_lg_xmit_timeout(0, (coap_tick_t)-1, 0, 0);
+  check_lg_xmit_timeout(0, wait, (coap_tick_t)-1, wait + 1);
+  check_lg_xmit_timeout(0, wait, 0, wait);
+  check_lg_xmit_timeout(0, wait, wait, 0);
+}
+
+#if COAP_Q_BLOCK_SUPPORT
+static void
+check_qblock_xmit(int (*check)(coap_session_t *, coap_tick_t, coap_tick_t *),
+                  coap_tick_t last_payload, coap_tick_t last_all_sent,
+                  coap_tick_t now, coap_tick_t remaining) {
+  coap_pdu_t sent_pdu = { .type = COAP_MESSAGE_NON };
+  coap_lg_xmit_data_t data_info = { .length = 64 };
+  coap_lg_xmit_t lg_xmit = {
+    .last_block = -1,
+    .data_info = &data_info,
+    .sent_pdu = &sent_pdu,
+    .last_payload = last_payload,
+    .last_all_sent = last_all_sent,
+    .non_timeout_random_ticks = 2 * COAP_TICKS_PER_SECOND,
+    .send_blocks = { .used = 1 },
+    .ref = 1
+  };
+  coap_session_t session = {
+    .lg_xmit = &lg_xmit,
+    .non_timeout = COAP_DEFAULT_NON_TIMEOUT,
+    .is_rate_limiting = 1
+  };
+  coap_tick_t tim_rem;
+  int scheduled;
+
+  coap_lock_lock(CU_FAIL_FATAL("cannot lock libcoap"));
+  scheduled = check(&session, now, &tim_rem);
+  coap_lock_unlock();
+  CU_ASSERT_EQUAL(scheduled, remaining != 0);
+  if (remaining) {
+    CU_ASSERT_PTR_EQUAL(session.lg_xmit, &lg_xmit);
+    CU_ASSERT_EQUAL(tim_rem, remaining);
+  } else {
+    CU_ASSERT_PTR_NULL(session.lg_xmit);
+  }
+}
+
+static void
+t_block_qblock_xmit_wrap(void) {
+  const coap_tick_t non_timeout = 2 * COAP_TICKS_PER_SECOND;
+
+  /* Q-Block1: MAX_PAYLOADS pacing across wrap and at startup. */
+  check_qblock_xmit(coap_block_check_q_block1_xmit, 0 - non_timeout, 0, 0,
+                    non_timeout);
+  check_qblock_xmit(coap_block_check_q_block1_xmit, 1 - non_timeout, 0, 0, 1);
+  check_qblock_xmit(coap_block_check_q_block1_xmit, 1, 0, 1, non_timeout);
+  /* Q-Block1: all-sent expiry across wrap. */
+  check_qblock_xmit(coap_block_check_q_block1_xmit, 0, 1 - 8 * non_timeout,
+                    (coap_tick_t)-1, 2);
+  check_qblock_xmit(coap_block_check_q_block1_xmit, 0,
+                    (coap_tick_t)-1 - 8 * non_timeout, 0, 0);
+#if COAP_SERVER_SUPPORT
+  /* Q-Block2: MAX_PAYLOADS pacing across wrap and at startup. */
+  check_qblock_xmit(coap_block_check_q_block2_xmit, 0 - non_timeout, 0, 0,
+                    non_timeout);
+  check_qblock_xmit(coap_block_check_q_block2_xmit, 1 - non_timeout, 0, 0, 1);
+  check_qblock_xmit(coap_block_check_q_block2_xmit, 1, 0, 1, non_timeout);
+  /* Q-Block2: all-sent expiry across wrap. */
+  check_qblock_xmit(coap_block_check_q_block2_xmit, 0, 1 - 4 * non_timeout,
+                    (coap_tick_t)-1, 2);
+  check_qblock_xmit(coap_block_check_q_block2_xmit, 0,
+                    (coap_tick_t)-1 - 4 * non_timeout, 0, 0);
+#endif /* COAP_SERVER_SUPPORT */
+}
+#endif /* COAP_Q_BLOCK_SUPPORT */
+
+#if COAP_Q_BLOCK_SUPPORT
+static void
+check_qblock2_missing(coap_tick_t deadline, coap_tick_t now,
+                      coap_tick_t remaining) {
+  coap_lg_crcv_t lg_crcv = {
+    .observe_set = 1,
+    .last_type = COAP_MESSAGE_NON,
+    .block_option = COAP_OPTION_Q_BLOCK2,
+    .rec_blocks = { .used = 1 },
+    .ref = 1
+  };
+  coap_session_t session = {
+    .proto = COAP_PROTO_UDP,
+    .lg_crcv = &lg_crcv,
+    .max_payloads = COAP_DEFAULT_MAX_PAYLOADS,
+    .non_max_retransmit = COAP_DEFAULT_NON_MAX_RETRANSMIT,
+    .non_receive_timeout = COAP_DEFAULT_NON_RECEIVE_TIMEOUT
+  };
+  coap_tick_t tim_rem;
+  int scheduled;
+
+  lg_crcv.rec_blocks.last_seen = deadline - COAP_NON_RECEIVE_TIMEOUT_TICKS(&session);
+  coap_lock_lock(CU_FAIL_FATAL("cannot lock libcoap"));
+  scheduled = coap_block_check_lg_crcv_timeouts(&session, now, &tim_rem);
+  coap_lock_unlock();
+  CU_ASSERT_EQUAL(lg_crcv.rec_blocks.retry, remaining == 0);
+  CU_ASSERT_EQUAL(scheduled, remaining != 0);
+  if (remaining)
+    CU_ASSERT_EQUAL(tim_rem, remaining);
+}
+
+#if COAP_SERVER_SUPPORT
+static void
+check_qblock1_missing(coap_tick_t deadline, coap_tick_t now,
+                      coap_tick_t remaining) {
+  coap_context_t context;
+  coap_lg_srcv_t lg_srcv = {
+    .block_option = COAP_OPTION_Q_BLOCK1,
+    .total_len = 16,
+    .rec_blocks = { .used = 1 },
+    .ref = 1
+  };
+  coap_session_t session = {
+    .proto = COAP_PROTO_UDP,
+    .context = &context,
+    .lg_srcv = &lg_srcv,
+    .ack_timeout = COAP_DEFAULT_ACK_TIMEOUT,
+    .ack_random_factor = COAP_DEFAULT_ACK_RANDOM_FACTOR,
+    .max_retransmit = COAP_DEFAULT_MAX_RETRANSMIT,
+    .max_payloads = COAP_DEFAULT_MAX_PAYLOADS,
+    .non_max_retransmit = COAP_DEFAULT_NON_MAX_RETRANSMIT,
+    .non_receive_timeout = COAP_DEFAULT_NON_RECEIVE_TIMEOUT
+  };
+  coap_tick_t tim_rem;
+  int scheduled;
+
+  memset(&context, 0, sizeof(context));
+  lg_srcv.rec_blocks.last_seen = deadline - COAP_NON_RECEIVE_TIMEOUT_TICKS(&session);
+  coap_lock_lock(CU_FAIL_FATAL("cannot lock libcoap"));
+  scheduled = coap_block_check_lg_srcv_timeouts(&session, now, &tim_rem);
+  coap_lock_unlock();
+  CU_ASSERT_EQUAL(scheduled, remaining != 0);
+  if (remaining) {
+    CU_ASSERT_PTR_EQUAL(session.lg_srcv, &lg_srcv);
+    CU_ASSERT_EQUAL(tim_rem, remaining);
+  } else {
+    /* Its only payload set was already requested, so the body is dropped. */
+    CU_ASSERT_PTR_NULL(session.lg_srcv);
+  }
+}
+#endif /* COAP_SERVER_SUPPORT */
+
+static void
+t_block_qblock_missing_wrap(void) {
+  check_qblock2_missing(1, (coap_tick_t)-1, 2);
+  check_qblock2_missing(1, 0, 1);
+  check_qblock2_missing((coap_tick_t)-1, 0, 0);
+#if COAP_SERVER_SUPPORT
+  check_qblock1_missing(1, (coap_tick_t)-1, 2);
+  check_qblock1_missing(1, 0, 1);
+  check_qblock1_missing((coap_tick_t)-1, 0, 0);
+#endif /* COAP_SERVER_SUPPORT */
+}
+#endif /* COAP_Q_BLOCK_SUPPORT */
+
 CU_pSuite
 t_init_block_tests(void) {
   CU_pSuite suite;
@@ -1139,12 +1358,16 @@ t_init_block_tests(void) {
 #if COAP_Q_BLOCK_SUPPORT
   BLOCK_TEST(suite, t_block_qblock2_size2);
   BLOCK_TEST(suite, t_block_qblock2_szx_change);
+  BLOCK_TEST(suite, t_block_qblock_xmit_wrap);
+  BLOCK_TEST(suite, t_block_qblock_missing_wrap);
 #endif /* COAP_Q_BLOCK_SUPPORT */
   BLOCK_TEST(suite, t_block_build_body_total_change);
   BLOCK_TEST(suite, t_block2_deadline_after_wrap);
   BLOCK_TEST(suite, t_block2_deadline_before_wrap);
   BLOCK_TEST(suite, t_block2_last_used_at_wrap);
   BLOCK_TEST(suite, t_block2_updated_after_io_sample);
+  BLOCK_TEST(suite, t_block_lg_xmit_all_sent_wrap);
+  BLOCK_TEST(suite, t_block_lg_xmit_partial_wrap);
 #if COAP_SERVER_SUPPORT
   BLOCK_TEST(suite, t_block1_deadline_at_wrap);
   BLOCK_TEST(suite, t_block1_last_used_at_wrap);

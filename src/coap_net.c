@@ -4524,9 +4524,7 @@ handle_request(coap_context_t *context, coap_session_t *session, coap_pdu_t *pdu
               adjust = 0;
             }
             coap_ticks(&free_lg_srcv->rec_blocks.last_seen);
-            if (free_lg_srcv->rec_blocks.last_seen > adjust) {
-              free_lg_srcv->rec_blocks.last_seen -= adjust;
-            }
+            free_lg_srcv->rec_blocks.last_seen -= adjust;
             free_lg_srcv->dont_timeout = 0;
             break;
           }

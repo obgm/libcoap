@@ -1632,7 +1632,7 @@ coap_block_check_lg_xmit_timeouts(coap_session_t *session, coap_tick_t now,
 
   LL_FOREACH_SAFE(session->lg_xmit, lg_xmit, q) {
     if (lg_xmit->last_all_sent) {
-      if (lg_xmit->last_all_sent + idle_timeout <= now) {
+      if (coap_ticks_le(lg_xmit->last_all_sent + idle_timeout, now)) {
         /* Expire this entry */
         LL_DELETE(session->lg_xmit, lg_xmit);
         coap_block_delete_lg_xmit(session, lg_xmit);
@@ -1643,8 +1643,8 @@ coap_block_check_lg_xmit_timeouts(coap_session_t *session, coap_tick_t now,
           ret = 1;
         }
       }
-    } else if (lg_xmit->last_sent) {
-      if (lg_xmit->last_sent + partial_timeout <= now) {
+    } else {
+      if (coap_ticks_le(lg_xmit->last_sent + partial_timeout, now)) {
         /* Expire this entry */
         coap_tick_t last_all_sent = lg_xmit->last_all_sent;
         int is_mcast = 0;
@@ -1819,8 +1819,8 @@ coap_block_check_lg_crcv_timeouts(coap_session_t *session, coap_tick_t now,
 
 #if COAP_Q_BLOCK_SUPPORT
     if (lg_crcv->block_option == COAP_OPTION_Q_BLOCK2 && lg_crcv->rec_blocks.used) {
-      size_t scaled_timeout = receive_timeout *
-                              ((size_t)1 << lg_crcv->rec_blocks.retry);
+      coap_tick_t scaled_timeout = receive_timeout *
+                                   ((coap_tick_t)1 << lg_crcv->rec_blocks.retry);
 
       if (lg_crcv->rec_blocks.retry >= COAP_NON_MAX_RETRANSMIT(session)) {
         /* Done NON_MAX_RETRANSMIT retries */
@@ -1828,7 +1828,7 @@ coap_block_check_lg_crcv_timeouts(coap_session_t *session, coap_tick_t now,
                          COAP_NACK_TOO_MANY_RETRIES, lg_crcv->sent_pdu->mid);
         goto expire;
       }
-      if (lg_crcv->rec_blocks.last_seen + scaled_timeout <= now) {
+      if (coap_ticks_le(lg_crcv->rec_blocks.last_seen + scaled_timeout, now)) {
         coap_log_debug("** %s: lg_crcv %p timeout\n",
                        coap_session_str(session), (void *)lg_crcv);
         coap_request_missing_q_block2(session, lg_crcv);
@@ -2150,14 +2150,14 @@ coap_block_check_lg_srcv_timeouts(coap_session_t *session, coap_tick_t now,
 
 #if COAP_Q_BLOCK_SUPPORT
     if (lg_srcv->block_option == COAP_OPTION_Q_BLOCK1 && lg_srcv->rec_blocks.used) {
-      size_t scaled_timeout = receive_timeout *
-                              ((size_t)1 << lg_srcv->rec_blocks.retry);
+      coap_tick_t scaled_timeout = receive_timeout *
+                                   ((coap_tick_t)1 << lg_srcv->rec_blocks.retry);
 
       if (lg_srcv->rec_blocks.retry >= COAP_NON_MAX_RETRANSMIT(session)) {
         /* Done NON_MAX_RETRANSMIT retries */
         goto expire;
       }
-      if (lg_srcv->rec_blocks.last_seen + scaled_timeout <= now) {
+      if (coap_ticks_le(lg_srcv->rec_blocks.last_seen + scaled_timeout, now)) {
         uint32_t block_size = (size_t)1 << (lg_srcv->szx + 4);
         coap_log_debug("** %s: lg_srcv %p timeout\n",
                        coap_session_str(session), (void *)lg_srcv);
@@ -2462,7 +2462,6 @@ int
 coap_block_check_q_block1_xmit(coap_session_t *session, coap_tick_t now, coap_tick_t *tim_rem) {
   coap_lg_xmit_t *lg_xmit;
   coap_lg_xmit_t *q;
-  coap_tick_t timed_out;
   int ret = 0;
 
   *tim_rem = COAP_MAX_DELAY_TICKS;
@@ -2471,17 +2470,9 @@ coap_block_check_q_block1_xmit(coap_session_t *session, coap_tick_t now, coap_ti
 
     if (lg_xmit->sent_pdu->type != COAP_MESSAGE_NON)
       continue;
-    if (now <= non_timeout) {
-      /* Too early in the startup cycle to have an accurate response */
-      *tim_rem = non_timeout - now;
-      if (*tim_rem < 100)
-        *tim_rem = 100;
-      return 1;
-    }
-    timed_out = now - non_timeout;
 
     if (lg_xmit->last_payload && lg_xmit->send_blocks.used) {
-      if (lg_xmit->last_payload <= timed_out) {
+      if (coap_ticks_le(lg_xmit->last_payload + non_timeout, now)) {
         /* Send off the next MAX_PAYLOAD set */
         coap_block_b_t block;
         size_t chunk = (size_t)1 << (lg_xmit->blk_size + 4);
@@ -2500,14 +2491,14 @@ coap_block_check_q_block1_xmit(coap_session_t *session, coap_tick_t now, coap_ti
         }
       } else {
         /* Delay until the next MAX_PAYLOAD needs to be sent off */
-        if (*tim_rem > lg_xmit->last_payload - timed_out) {
-          *tim_rem = lg_xmit->last_payload - timed_out;
+        if (*tim_rem > lg_xmit->last_payload + non_timeout - now) {
+          *tim_rem = lg_xmit->last_payload + non_timeout - now;
           ret = 1;
         }
       }
     } else if (lg_xmit->last_all_sent) {
       non_timeout = COAP_NON_TIMEOUT_TICKS(session);
-      if (lg_xmit->last_all_sent + COAP_LG_XMIT_TXT_SCALAR * non_timeout <= now) {
+      if (coap_ticks_le(lg_xmit->last_all_sent + COAP_LG_XMIT_TXT_SCALAR * non_timeout, now)) {
         /* Expire this entry */
         LL_DELETE(session->lg_xmit, lg_xmit);
         coap_block_delete_lg_xmit(session, lg_xmit);
@@ -2533,24 +2524,14 @@ int
 coap_block_check_q_block2_xmit(coap_session_t *session, coap_tick_t now, coap_tick_t *tim_rem) {
   coap_lg_xmit_t *lg_xmit;
   coap_lg_xmit_t *q;
-  coap_tick_t timed_out;
   int ret = 0;
 
   *tim_rem = (coap_tick_t)-1;
   LL_FOREACH_SAFE(session->lg_xmit, lg_xmit, q) {
     coap_tick_t non_timeout = lg_xmit->non_timeout_random_ticks;
 
-    if (now <= non_timeout) {
-      /* Too early in the startup cycle to have an accurate response */
-      *tim_rem = non_timeout - now;
-      if (*tim_rem < 100)
-        *tim_rem = 100;
-      return 1;
-    }
-    timed_out = now - non_timeout;
-
     if (lg_xmit->last_payload && lg_xmit->send_blocks.used) {
-      if (lg_xmit->last_payload <= timed_out) {
+      if (coap_ticks_le(lg_xmit->last_payload + non_timeout, now)) {
         /* Send off the next MAX_PAYLOAD set */
         coap_block_b_t block;
         size_t chunk = (size_t)1 << (lg_xmit->blk_size + 4);
@@ -2569,14 +2550,14 @@ coap_block_check_q_block2_xmit(coap_session_t *session, coap_tick_t now, coap_ti
         }
       } else {
         /* Delay until the next MAX_PAYLOAD needs to be sent off */
-        if (*tim_rem > lg_xmit->last_payload - timed_out) {
-          *tim_rem = lg_xmit->last_payload - timed_out;
+        if (*tim_rem > lg_xmit->last_payload + non_timeout - now) {
+          *tim_rem = lg_xmit->last_payload + non_timeout - now;
           ret = 1;
         }
       }
     } else if (lg_xmit->last_all_sent) {
       non_timeout = COAP_NON_TIMEOUT_TICKS(session);
-      if (lg_xmit->last_all_sent +  4 * non_timeout <= now) {
+      if (coap_ticks_le(lg_xmit->last_all_sent + 4 * non_timeout, now)) {
         /* Expire this entry */
         LL_DELETE(session->lg_xmit, lg_xmit);
         coap_block_delete_lg_xmit(session, lg_xmit);
