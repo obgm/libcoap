@@ -3059,25 +3059,20 @@ coap_handle_request_send_block(coap_session_t *session,
                      1 << (block.szx + 4), block.num, block.m);
     }
     if (block.bert == 0 && block.szx != lg_xmit->blk_size) {
-      if (block.num == 0) {
-        if (block.szx < lg_xmit->blk_size) {
-          /*
-           * Recompute the block number of the previous packet given
-           * the new block size
-           */
-          block.num = (uint32_t)((chunk >> (block.szx + 4)) - 1);
-          chunk = (size_t)1 << (lg_xmit->blk_size + 4);
+      if (block.szx < lg_xmit->blk_size && block.num == (uint32_t)(1 + lg_xmit->blk_size / block.szx)) {
+        /*
+         * Recompute the block number of the previous packet given
+         * the new block size from the second request.
+         */
+        block.num = (uint32_t)((chunk >> (block.szx + 4)) - 1);
+        lg_xmit->blk_size = block.szx;
+        chunk = (size_t)1 << (lg_xmit->blk_size + 4);
 #if COAP_Q_BLOCK_SUPPORT
-          lg_xmit->send_blocks.range[0].begin = block.num;
-          lg_xmit->send_blocks.range[0].end = (uint32_t)((lg_xmit->data_info->length - 1) / chunk);
+        lg_xmit->send_blocks.range[0].begin = block.num;
+        lg_xmit->send_blocks.range[0].end = (uint32_t)((lg_xmit->data_info->length - 1) / chunk);
 #endif /* COAP_Q_BLOCK_SUPPORT */
-          lg_xmit->blk_size = block.szx;
-          coap_log_debug("new Block size is %u, block number %u completed\n",
-                         (1 << (block.szx + 4)), block.num);
-        } else {
-          coap_log_debug("ignoring request to increase Block size from %u to %u\n",
-                         (1 << (lg_xmit->blk_size + 4)), (1 << (lg_xmit->blk_size + 4)));
-        }
+        coap_log_debug("new Block size is %u, block number %u completed\n",
+                       (1 << (block.szx + 4)), block.num);
       } else {
         coap_log_debug("ignoring request to change Block size from %u to %u\n",
                        (1 << (lg_xmit->blk_size + 4)), (1 << (block.szx + 4)));
