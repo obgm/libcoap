@@ -329,6 +329,60 @@ t_sendqueue11(void) {
   CU_ASSERT_PTR_NULL(ctx->sendqueue);
 }
 
+static unsigned int
+t_sendqueue_wait_ms(coap_tick_t basetime, coap_tick_t now) {
+  coap_context_t *context = coap_new_context(NULL);
+  coap_queue_t *queued = coap_new_node();
+  unsigned int num_sockets;
+  unsigned int wait_ms = 0;
+
+  CU_ASSERT_PTR_NOT_NULL(context);
+  CU_ASSERT_PTR_NOT_NULL(queued);
+  if (context && queued) {
+    queued->t = 2 * COAP_TICKS_PER_SECOND;
+    context->sendqueue = queued;
+    context->sendqueue_basetime = basetime;
+    coap_lock_lock(CU_FAIL_FATAL("cannot lock libcoap"));
+    wait_ms = coap_io_prepare_io_lkd(context, NULL, 0, &num_sockets, now);
+    coap_lock_unlock();
+    context->sendqueue = NULL;
+  }
+  coap_delete_node(queued);
+  coap_free_context(context);
+  return wait_ms;
+}
+
+static void
+t_sendqueue_basetime_wrap(void) {
+  const coap_tick_t before_wrap = (coap_tick_t)0 - COAP_TICKS_PER_SECOND;
+  const coap_tick_t midpoint = ((coap_tick_t)1 << (sizeof(coap_tick_t) * 8 - 1)) - 1;
+  const unsigned int idle_ms = COAP_MAX_DELAY_TICKS / COAP_TICKS_PER_SECOND * 1000;
+  coap_context_t *context = coap_new_context(NULL);
+  coap_queue_t *queued = coap_new_node();
+
+  CU_ASSERT_EQUAL(t_sendqueue_wait_ms(before_wrap, COAP_TICKS_PER_SECOND / 2), 500);
+  CU_ASSERT_EQUAL(t_sendqueue_wait_ms(COAP_TICKS_PER_SECOND, COAP_TICKS_PER_SECOND / 2),
+                  idle_ms);
+
+  CU_ASSERT_PTR_NOT_NULL(context);
+  CU_ASSERT_PTR_NOT_NULL(queued);
+  if (context && queued) {
+    queued->t = 10;
+    context->sendqueue = queued;
+    context->sendqueue_basetime = midpoint;
+    CU_ASSERT_EQUAL(coap_adjust_basetime(context, midpoint + 2), 0);
+    CU_ASSERT_EQUAL(context->sendqueue_basetime, midpoint + 2);
+    context->sendqueue_basetime = (coap_tick_t)0 - 5;
+    queued->t = 10;
+    CU_ASSERT_EQUAL(coap_adjust_basetime(context, (coap_tick_t)0 - 8), 0);
+    CU_ASSERT_EQUAL(queued->t, 13);
+    CU_ASSERT_EQUAL(context->sendqueue_basetime, (coap_tick_t)0 - 8);
+    context->sendqueue = NULL;
+  }
+  coap_delete_node(queued);
+  coap_free_context(context);
+}
+
 /* This function creates a set of nodes for testing. These nodes
  * will exist for all tests and are modified by coap_insert_node()
  * and coap_remove_from_queue().
@@ -421,6 +475,7 @@ t_init_sendqueue_tests(void) {
   SENDQUEUE_TEST(suite, t_sendqueue9);
   SENDQUEUE_TEST(suite, t_sendqueue10);
   SENDQUEUE_TEST(suite, t_sendqueue11);
+  SENDQUEUE_TEST(suite, t_sendqueue_basetime_wrap);
 
   return suite;
 }

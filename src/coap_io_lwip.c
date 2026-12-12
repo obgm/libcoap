@@ -119,7 +119,7 @@ coap_io_process_lkd(coap_context_t *context, uint32_t timeout_ms) {
 #endif /* NO_SYS != 0 */
 
   coap_ticks(&now);
-  return (int)(((now - before) * 1000) / COAP_TICKS_PER_SECOND);
+  return (int)(((uint64_t)(now - before) * 1000) / COAP_TICKS_PER_SECOND);
 }
 
 int

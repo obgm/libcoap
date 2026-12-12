@@ -200,6 +200,169 @@ t_session_repeated_critical_options(void) {
   coap_delete_pdu(request);
 }
 
+static coap_session_t *
+t_setup_session(coap_context_t *l_ctx, coap_proto_t proto, uint16_t port) {
+  coap_address_t addr;
+
+  coap_address_init(&addr);
+  addr.size = sizeof(struct sockaddr_in6);
+  addr.addr.sin6.sin6_family = AF_INET6;
+  addr.addr.sin6.sin6_addr = in6addr_loopback;
+  addr.addr.sin6.sin6_port = htons(port);
+#if !COAP_DISABLE_TCP && COAP_SERVER_SUPPORT
+  if (COAP_PROTO_RELIABLE(proto) && !coap_new_endpoint(l_ctx, &addr, proto))
+    return NULL;
+#endif /* ! COAP_DISABLE_TCP && COAP_SERVER_SUPPORT */
+  return coap_new_client_session(l_ctx, NULL, &addr, proto);
+}
+
+static int
+t_first_response_pending(coap_tick_t first_tx, coap_tick_t now) {
+  coap_context_t *l_ctx = coap_new_context(NULL);
+  coap_session_t *s = l_ctx ? t_setup_session(l_ctx, COAP_PROTO_UDP, 20014) : NULL;
+  unsigned int num_sockets;
+  int pending = -1;
+
+  CU_ASSERT_PTR_NOT_NULL(s);
+  if (s) {
+    s->doing_first = 1;
+    s->doing_first_timeout = first_tx;
+    coap_lock_lock(CU_FAIL_FATAL("cannot lock libcoap"));
+    coap_io_prepare_io_lkd(l_ctx, NULL, 0, &num_sockets, now);
+    coap_lock_unlock();
+    pending = s->doing_first;
+  }
+  coap_free_context(l_ctx);
+  return pending;
+}
+
+#if !COAP_DISABLE_TCP && COAP_SERVER_SUPPORT
+static unsigned int
+t_csm_wait_ms(coap_tick_t csm_tx, coap_tick_t now) {
+  coap_context_t *l_ctx = coap_new_context(NULL);
+  coap_session_t *s = l_ctx ? t_setup_session(l_ctx, COAP_PROTO_TCP, 20015) : NULL;
+  unsigned int num_sockets;
+  unsigned int wait_ms = 0;
+
+  CU_ASSERT_PTR_NOT_NULL(s);
+  if (s) {
+    coap_context_set_csm_timeout_ms(l_ctx, 10000);
+    s->state = COAP_SESSION_STATE_CSM;
+    s->csm_tx = csm_tx;
+    coap_lock_lock(CU_FAIL_FATAL("cannot lock libcoap"));
+    wait_ms = coap_io_prepare_io_lkd(l_ctx, NULL, 0, &num_sockets, now);
+    coap_lock_unlock();
+  }
+  coap_free_context(l_ctx);
+  return wait_ms;
+}
+#endif /* ! COAP_DISABLE_TCP && COAP_SERVER_SUPPORT */
+
+static void
+t_session_setup_timeout_wrap(void) {
+  const coap_tick_t before_wrap = (coap_tick_t)0 - COAP_TICKS_PER_SECOND;
+  const coap_tick_t after_wrap = COAP_TICKS_PER_SECOND / 2;
+
+  CU_ASSERT(t_first_response_pending(before_wrap, before_wrap + after_wrap) == 1);
+  CU_ASSERT(t_first_response_pending(before_wrap - 5 * COAP_TICKS_PER_SECOND, after_wrap) == 0);
+#if !COAP_DISABLE_TCP && COAP_SERVER_SUPPORT
+  CU_ASSERT(t_csm_wait_ms(before_wrap, before_wrap + after_wrap) == 9500);
+  CU_ASSERT(t_csm_wait_ms(before_wrap - 10 * COAP_TICKS_PER_SECOND, after_wrap) == 1);
+#endif /* ! COAP_DISABLE_TCP && COAP_SERVER_SUPPORT */
+}
+
+static unsigned int reconnects_started;
+
+static int
+t_reconnect_event(coap_session_t *s COAP_UNUSED, const coap_event_t event) {
+  if (event == COAP_EVENT_RECONNECT_STARTED)
+    reconnects_started++;
+  return 0;
+}
+
+static unsigned int
+t_reconnects_started(coap_tick_t last_rx_tx, coap_tick_t now) {
+  coap_context_t *l_ctx;
+  coap_session_t *s;
+  coap_address_t addr;
+  unsigned int num_sockets;
+
+  coap_address_init(&addr);
+  addr.size = sizeof(struct sockaddr_in6);
+  addr.addr.sin6.sin6_family = AF_INET6;
+  addr.addr.sin6.sin6_addr = in6addr_loopback;
+  addr.addr.sin6.sin6_port = htons(20013);
+
+  reconnects_started = 0;
+  l_ctx = coap_new_context(NULL);
+  CU_ASSERT_PTR_NOT_NULL(l_ctx);
+  if (!l_ctx)
+    return 0;
+  coap_context_set_session_reconnect_time(l_ctx, 10);
+  coap_register_event_handler(l_ctx, t_reconnect_event);
+  s = coap_new_client_session(l_ctx, NULL, &addr, COAP_PROTO_UDP);
+  CU_ASSERT_PTR_NOT_NULL(s);
+  if (s) {
+    coap_lock_lock(CU_FAIL_FATAL("cannot lock libcoap"));
+    coap_session_failed(s);
+    s->last_rx_tx = last_rx_tx;
+    coap_io_prepare_io_lkd(l_ctx, NULL, 0, &num_sockets, now);
+    coap_lock_unlock();
+  }
+  coap_free_context(l_ctx);
+  return reconnects_started;
+}
+
+static void
+t_session_reconnect_wrap(void) {
+  const coap_tick_t reconnect = 10 * COAP_TICKS_PER_SECOND;
+  const coap_tick_t before_wrap = (coap_tick_t)0 - COAP_TICKS_PER_SECOND;
+  const coap_tick_t after_wrap = COAP_TICKS_PER_SECOND / 2;
+
+  CU_ASSERT(t_reconnects_started(before_wrap, before_wrap + after_wrap) == 0);
+  CU_ASSERT(t_reconnects_started(before_wrap - reconnect, after_wrap) == 1);
+}
+
+static void
+t_io_next_timeout_wrap(void) {
+  const coap_tick_t before_wrap = (coap_tick_t)0 - COAP_TICKS_PER_SECOND;
+  coap_context_t *l_ctx = coap_new_context(NULL);
+  coap_tick_t now;
+#ifndef COAP_EPOLL_SUPPORT
+  coap_fd_t rfds[1];
+  coap_fd_t wfds[1];
+  unsigned int nhr = 0;
+  unsigned int nhw = 0;
+  unsigned int rem_ms = 0;
+#endif /* ! COAP_EPOLL_SUPPORT */
+
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(l_ctx);
+  coap_lock_lock(CU_FAIL_FATAL("cannot lock libcoap"));
+  l_ctx->next_timeout = before_wrap;
+  coap_update_io_timer(l_ctx, 5 * COAP_TICKS_PER_SECOND);
+  CU_ASSERT_EQUAL(l_ctx->next_timeout, before_wrap);
+
+  coap_ticks(&now);
+  l_ctx->next_timeout = now + 10 * COAP_TICKS_PER_SECOND;
+  coap_update_io_timer(l_ctx, 2 * COAP_TICKS_PER_SECOND);
+  CU_ASSERT(coap_ticks_lt(l_ctx->next_timeout, now + 10 * COAP_TICKS_PER_SECOND));
+
+#ifndef COAP_EPOLL_SUPPORT
+  l_ctx->next_timeout = before_wrap;
+  CU_ASSERT_EQUAL(coap_io_get_fds_lkd(l_ctx, rfds, &nhr, 1, wfds, &nhw, 1, &rem_ms), 1);
+  CU_ASSERT_EQUAL(rem_ms, 0);
+
+  coap_ticks(&now);
+  l_ctx->next_timeout = now + COAP_MAX_DELAY_TICKS;
+  nhr = 0;
+  nhw = 0;
+  CU_ASSERT_EQUAL(coap_io_get_fds_lkd(l_ctx, rfds, &nhr, 1, wfds, &nhw, 1, &rem_ms), 1);
+  CU_ASSERT(rem_ms >= (COAP_MAX_DELAY_TICKS / COAP_TICKS_PER_SECOND - 5) * 1000);
+#endif /* ! COAP_EPOLL_SUPPORT */
+  coap_lock_unlock();
+  coap_free_context(l_ctx);
+}
+
 COAP_STATIC_INLINE int
 fpeq(const coap_fixed_point_t a, const coap_fixed_point_t b) {
   return (a.integer_part == b.integer_part) &&
@@ -503,6 +666,58 @@ done:
 }
 #endif /* COAP_SERVER_SUPPORT */
 
+#if COAP_SERVER_SUPPORT
+static int
+t_idle_session_check(coap_tick_t last_rx_tx, coap_tick_t now, unsigned int *wait_ms) {
+  coap_context_t *l_ctx;
+  coap_endpoint_t *ep;
+  coap_packet_t packet;
+  coap_address_t laddr;
+  unsigned int num_sockets;
+  int kept = -1;
+
+  coap_address_init(&laddr);
+  laddr.size = sizeof(struct sockaddr_in6);
+  laddr.addr.sin6.sin6_family = AF_INET6;
+  laddr.addr.sin6.sin6_addr = in6addr_loopback;
+  laddr.addr.sin6.sin6_port = htons(20009);
+
+  l_ctx = coap_new_context(NULL);
+  CU_ASSERT_PTR_NOT_NULL(l_ctx);
+  if (!l_ctx)
+    return kept;
+  ep = coap_new_endpoint(l_ctx, &laddr, COAP_PROTO_UDP);
+  CU_ASSERT_PTR_NOT_NULL(ep);
+  if (ep) {
+    memset(&packet, 0, sizeof(packet));
+    coap_address_copy(&packet.addr_info.local, &laddr);
+    coap_address_copy(&packet.addr_info.remote, &laddr);
+    coap_address_set_port(&packet.addr_info.remote, 20010);
+    coap_lock_lock(CU_FAIL_FATAL("cannot lock libcoap"));
+    if (coap_endpoint_get_session(ep, &packet, last_rx_tx)) {
+      *wait_ms = coap_io_prepare_io_lkd(l_ctx, NULL, 0, &num_sockets, now);
+      kept = ep->sessions != NULL;
+    }
+    coap_lock_unlock();
+  }
+  coap_free_context(l_ctx);
+  return kept;
+}
+
+static void
+t_session_idle_timeout_wrap(void) {
+  const coap_tick_t idle = COAP_DEFAULT_SESSION_TIMEOUT * COAP_TICKS_PER_SECOND;
+  const coap_tick_t before_wrap = (coap_tick_t)0 - COAP_TICKS_PER_SECOND;
+  unsigned int wait_ms = 0;
+
+  CU_ASSERT(t_idle_session_check(before_wrap, before_wrap + COAP_TICKS_PER_SECOND / 2,
+                                 &wait_ms) == 1);
+  CU_ASSERT_EQUAL(wait_ms, COAP_DEFAULT_SESSION_TIMEOUT * 1000 - 500);
+  CU_ASSERT(t_idle_session_check(before_wrap - idle, COAP_TICKS_PER_SECOND,
+                                 &wait_ms) == 0);
+}
+#endif /* COAP_SERVER_SUPPORT */
+
 static unsigned int send_fail_nacks;
 static unsigned int send_fail_responses;
 static int send_fail_nack_resend;
@@ -645,6 +860,90 @@ done:
     coap_free_context(l_ctx);
   }
 }
+
+#if COAP_SERVER_SUPPORT
+static unsigned int keepalive_failures;
+
+static int
+t_keepalive_event(coap_session_t *s COAP_UNUSED, const coap_event_t event) {
+  if (event == COAP_EVENT_KEEPALIVE_FAILURE)
+    keepalive_failures++;
+  return 0;
+}
+
+static int
+t_ping_sent(int server, coap_tick_t last_ping, coap_tick_t last_pong, coap_tick_t last_rx_tx,
+            coap_tick_t now) {
+  coap_context_t *l_ctx;
+  coap_session_t *s = NULL;
+  coap_address_t addr;
+  unsigned int num_sockets;
+  int sent = -1;
+
+  coap_address_init(&addr);
+  addr.size = sizeof(struct sockaddr_in6);
+  addr.addr.sin6.sin6_family = AF_INET6;
+  addr.addr.sin6.sin6_addr = in6addr_loopback;
+  addr.addr.sin6.sin6_port = htons(20011);
+
+  l_ctx = coap_new_context(NULL);
+  CU_ASSERT_PTR_NOT_NULL(l_ctx);
+  if (!l_ctx)
+    return sent;
+  coap_context_set_keepalive(l_ctx, 30);
+  coap_register_event_handler(l_ctx, t_keepalive_event);
+  if (!server)
+    s = coap_new_client_session(l_ctx, NULL, &addr, COAP_PROTO_UDP);
+  coap_lock_lock(CU_FAIL_FATAL("cannot lock libcoap"));
+  if (server) {
+    coap_endpoint_t *ep = coap_new_endpoint_lkd(l_ctx, &addr, COAP_PROTO_UDP);
+    coap_packet_t packet;
+
+    memset(&packet, 0, sizeof(packet));
+    coap_address_copy(&packet.addr_info.local, &addr);
+    coap_address_copy(&packet.addr_info.remote, &addr);
+    coap_address_set_port(&packet.addr_info.remote, 20012);
+    s = ep ? coap_endpoint_get_session(ep, &packet, now) : NULL;
+    if (s) {
+      coap_session_reference_lkd(s);
+      s->ref_subscriptions = 1;
+    }
+  }
+  CU_ASSERT_PTR_NOT_NULL(s);
+  if (s) {
+    s->last_rx_tx = last_rx_tx;
+    s->last_pong = last_pong;
+    s->last_ping = last_ping;
+    keepalive_failures = 0;
+    coap_io_prepare_io_lkd(l_ctx, NULL, 0, &num_sockets, now);
+    sent = s->last_ping == now && keepalive_failures == 0;
+    if (server) {
+      s->ref_subscriptions = 0;
+      coap_session_release_lkd(s);
+    }
+  }
+  coap_lock_unlock();
+  coap_free_context(l_ctx);
+  return sent;
+}
+
+static void
+t_session_keepalive_wrap(void) {
+  const coap_tick_t ping = 30 * COAP_TICKS_PER_SECOND;
+  const coap_tick_t before_wrap = (coap_tick_t)0 - COAP_TICKS_PER_SECOND;
+  const coap_tick_t after_wrap = COAP_TICKS_PER_SECOND / 2;
+  const coap_tick_t late_ping = ((coap_tick_t)1 << (sizeof(coap_tick_t) * 8 - 1)) + ping;
+  int server;
+
+  for (server = 0; server < 2; server++) {
+    CU_ASSERT(t_ping_sent(server, 0, before_wrap, before_wrap, before_wrap + after_wrap) == 0);
+    CU_ASSERT(t_ping_sent(server, 0, before_wrap - ping, before_wrap - ping, after_wrap) == 1);
+    CU_ASSERT(t_ping_sent(server, before_wrap, after_wrap, after_wrap, after_wrap + ping) == 1);
+  }
+  CU_ASSERT(t_ping_sent(0, late_ping, 0, late_ping, late_ping + ping) == 0);
+  CU_ASSERT(keepalive_failures == 1);
+}
+#endif /* COAP_SERVER_SUPPORT */
 
 static void
 t_session1(void) {
@@ -1114,15 +1413,20 @@ t_init_session_tests(void) {
 #endif
   SESSION_TEST(suite, t_session_repeated_elective_options);
   SESSION_TEST(suite, t_session_repeated_critical_options);
+  SESSION_TEST(suite, t_session_setup_timeout_wrap);
+  SESSION_TEST(suite, t_session_reconnect_wrap);
   SESSION_TEST(suite, t_session1);
   SESSION_TEST(suite, t_session2);
   SESSION_TEST(suite, t_session3);
   SESSION_TEST(suite, t_session4);
   SESSION_TEST(suite, t_session5);
   SESSION_TEST(suite, t_session_max_transmit_time);
+  SESSION_TEST(suite, t_io_next_timeout_wrap);
 #if COAP_SERVER_SUPPORT
   SESSION_TEST(suite, t_session_notify_send_fail);
   SESSION_TEST(suite, t_session_cid_new_address);
+  SESSION_TEST(suite, t_session_idle_timeout_wrap);
+  SESSION_TEST(suite, t_session_keepalive_wrap);
 #endif /* COAP_SERVER_SUPPORT */
   SESSION_TEST(suite, t_session6);
   SESSION_TEST(suite, t_session_send_fail_deferred);

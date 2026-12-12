@@ -73,7 +73,7 @@ coap_update_io_timer(coap_context_t *context, coap_tick_t delay) {
     coap_tick_t now;
 
     coap_ticks(&now);
-    if (context->next_timeout == 0 || context->next_timeout > now + delay) {
+    if (context->next_timeout == 0 || coap_ticks_gt(context->next_timeout, now + delay)) {
       struct itimerspec new_value;
       int ret;
 
@@ -104,7 +104,7 @@ coap_update_io_timer(coap_context_t *context, coap_tick_t delay) {
   coap_tick_t now;
 
   coap_ticks(&now);
-  if (context->next_timeout == 0 || context->next_timeout > now + delay) {
+  if (context->next_timeout == 0 || coap_ticks_gt(context->next_timeout, now + delay)) {
     context->next_timeout = now + delay;
   }
 #endif /* ! COAP_EPOLL_SUPPORT */
@@ -239,7 +239,7 @@ coap_io_prepare_epoll_lkd(coap_context_t *ctx, coap_tick_t now) {
 
     memset(&new_value, 0, sizeof(new_value));
     coap_ticks(&now);
-    if (ctx->next_timeout != 0 && ctx->next_timeout > now) {
+    if (ctx->next_timeout != 0 && coap_ticks_gt(ctx->next_timeout, now)) {
       coap_tick_t rem_timeout = ctx->next_timeout - now;
       /* Need to trigger an event on ctx->eptimerfd in the future */
       new_value.it_value.tv_sec = rem_timeout / COAP_TICKS_PER_SECOND;
@@ -287,7 +287,7 @@ coap_check_need_reconnect(coap_context_t *ctx, coap_session_t *s, coap_tick_t no
   coap_tick_t s_timeout;
 
   if (s->client_initiated && s->session_failed && ctx->reconnect_time) {
-    if (s->last_rx_tx + ctx->reconnect_time * COAP_TICKS_PER_SECOND <= now) {
+    if (coap_ticks_le(s->last_rx_tx + ctx->reconnect_time * COAP_TICKS_PER_SECOND, now)) {
       if (!coap_session_reconnect(s)) {
         /* server is not back up yet - delay retry a while */
         s->last_rx_tx = now;
@@ -364,7 +364,7 @@ coap_io_prepare_io_lkd(coap_context_t *ctx,
 
   /* Check to see if we need to send off any retransmit request */
   nextpdu = coap_peek_next(ctx);
-  while (nextpdu && now >= ctx->sendqueue_basetime &&
+  while (nextpdu && coap_ticks_le(ctx->sendqueue_basetime, now) &&
          nextpdu->t <= now - ctx->sendqueue_basetime) {
     coap_session_t *session = nextpdu->session;
 
@@ -373,7 +373,7 @@ coap_io_prepare_io_lkd(coap_context_t *ctx,
     coap_session_unhold_lkd(session);
     nextpdu = coap_peek_next(ctx);
   }
-  if (nextpdu && now >= ctx->sendqueue_basetime &&
+  if (nextpdu && coap_ticks_le(ctx->sendqueue_basetime, now) &&
       (nextpdu->t - (now - ctx->sendqueue_basetime) < timeout))
     timeout = nextpdu->t - (now - ctx->sendqueue_basetime);
 
@@ -424,7 +424,7 @@ coap_io_prepare_io_lkd(coap_context_t *ctx,
 #if COAP_CLIENT_SUPPORT
           !(s->client_initiated && ctx->reconnect_time) &&
 #endif /* COAP_CLIENT_SUPPORT */
-          (s->last_rx_tx + session_timeout <= now ||
+          (coap_ticks_le(s->last_rx_tx + session_timeout, now) ||
            s->state == COAP_SESSION_STATE_NONE)) {
         coap_handle_event_lkd(ctx, COAP_EVENT_SERVER_SESSION_DEL, s);
         coap_session_free(s);
@@ -433,7 +433,11 @@ coap_io_prepare_io_lkd(coap_context_t *ctx,
         continue;
       } else {
         if (s->type == COAP_SESSION_TYPE_SERVER && s->ref == 0 &&
-            s->delayqueue == NULL && s->last_rx_tx + session_timeout <= now) {
+            s->delayqueue == NULL &&
+#if COAP_CLIENT_SUPPORT
+            !(s->client_initiated && ctx->reconnect_time) &&
+#endif /* COAP_CLIENT_SUPPORT */
+            coap_ticks_gt(s->last_rx_tx + session_timeout, now)) {
           /* Has to be positive based on if() above */
           s_timeout = (s->last_rx_tx + session_timeout) - now;
           if (s_timeout < timeout)
@@ -505,7 +509,7 @@ release_1:
           ) &&
           !s->con_active && ctx->ping_timeout > 0) {
         /* Only do this if this session is observing or reconnecting */
-        if (s->last_rx_tx + ctx->ping_timeout * COAP_TICKS_PER_SECOND <= now) {
+        if (coap_ticks_le(s->last_rx_tx + ctx->ping_timeout * COAP_TICKS_PER_SECOND, now)) {
           /* Time to send a ping */
           coap_mid_t mid;
 
@@ -522,7 +526,9 @@ release_1:
               continue;
           }
           s->last_ping_mid = mid;
-          if ((s->last_ping > 0 && s->last_pong < s->last_ping) || s->ping_failed > COAP_MAX_PING_FAILURES) {
+          if ((s->last_ping > 0 &&
+               (s->last_pong == 0 || coap_ticks_lt(s->last_pong, s->last_ping))) ||
+              s->ping_failed > COAP_MAX_PING_FAILURES) {
 #if COAP_CLIENT_SUPPORT
             if (s->client_initiated && ctx->reconnect_time) {
               coap_session_failed(s);
@@ -558,7 +564,7 @@ release_1:
     if (s->type == COAP_SESSION_TYPE_CLIENT &&
         s->state == COAP_SESSION_STATE_ESTABLISHED && !s->con_active &&
         ctx->ping_timeout > 0) {
-      if (s->last_rx_tx + ctx->ping_timeout * COAP_TICKS_PER_SECOND <= now) {
+      if (coap_ticks_le(s->last_rx_tx + ctx->ping_timeout * COAP_TICKS_PER_SECOND, now)) {
         /* Time to send a ping */
         coap_mid_t mid;
 
@@ -571,7 +577,8 @@ release_1:
             continue;
         }
         s->last_ping_mid = mid;
-        if (s->last_ping > 0 && s->last_pong < s->last_ping) {
+        if (s->last_ping > 0 &&
+            (s->last_pong == 0 || coap_ticks_lt(s->last_pong, s->last_ping))) {
           coap_handle_event_lkd(s->context, COAP_EVENT_KEEPALIVE_FAILURE, s);
         }
         if (s->ping_failed > COAP_MAX_PING_FAILURES) {
@@ -610,7 +617,8 @@ release_1:
       if (s->csm_tx == 0) {
         s->csm_tx = now;
         s_timeout = (ctx->csm_timeout_ms * COAP_TICKS_PER_SECOND) / 1000;
-      } else if (s->csm_tx + (ctx->csm_timeout_ms * COAP_TICKS_PER_SECOND) / 1000 <= now) {
+      } else if (coap_ticks_le(s->csm_tx + (ctx->csm_timeout_ms * COAP_TICKS_PER_SECOND) / 1000,
+                               now)) {
         /* timed out - cannot handle 0, so has to be just +ve */
         s_timeout = 1;
       } else {
@@ -660,7 +668,7 @@ release_1:
       }
     }
     if (s->doing_first && s->doing_first_timeout) {
-      if ((s->doing_first_timeout + 5 * COAP_TICKS_PER_SECOND) > now) {
+      if (coap_ticks_gt(s->doing_first_timeout + 5 * COAP_TICKS_PER_SECOND, now)) {
         s_timeout = s->doing_first_timeout + 5 * COAP_TICKS_PER_SECOND - now;
         if (s_timeout < timeout)
           timeout = s_timeout;
@@ -865,9 +873,10 @@ coap_io_get_fds_lkd(coap_context_t *ctx,
 #endif /* COAP_CLIENT_SUPPORT */
 
   coap_ticks(&now);
-  timeout_ms = (unsigned int)(ctx->next_timeout ? ctx->next_timeout > now ?
-                              ctx->next_timeout - now : 0 : 0) *
-               1000 / COAP_TICKS_PER_SECOND;
+  timeout_ms = (unsigned int)((uint64_t)(ctx->next_timeout &&
+                                         coap_ticks_gt(ctx->next_timeout, now) ?
+                                         ctx->next_timeout - now : 0) *
+                              1000 / COAP_TICKS_PER_SECOND);
   *rem_timeout_ms = timeout_ms;
   return 1;
 #endif /* ! COAP_EPOLL_SUPPORT */
