@@ -56,7 +56,7 @@ coap_update_io_timer(coap_context_t *ctx, coap_tick_t delay) {
                ctx);
   }
   coap_ticks(&now);
-  if (ctx->next_timeout == 0 || ctx->next_timeout > now + delay) {
+  if (ctx->next_timeout == 0 || coap_ticks_gt(ctx->next_timeout, now + delay)) {
     ctx->next_timeout = now + delay;
   }
 }
@@ -126,7 +126,7 @@ coap_io_process_lkd(coap_context_t *ctx, uint32_t timeout_ms) {
   coap_io_do_io_lkd(ctx, before);
   PROCESS_CONTEXT_END(&libcoap_io_process);
   coap_ticks(&now);
-  return (int)(((now - before) * 1000) / COAP_TICKS_PER_SECOND);
+  return (int)(((uint64_t)(now - before) * 1000) / COAP_TICKS_PER_SECOND);
 }
 
 #else /* ! WITH_CONTIKI */
