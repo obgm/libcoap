@@ -170,7 +170,7 @@ setup_block_b(coap_session_t *session, coap_pdu_t *pdu, coap_block_b_t *block,
       new_blk_size = coap_flsll((long long)avail) - 5;
       coap_log_debug("decrease block size for %" PRIuS " to %d\n", avail, new_blk_size);
       szx = block->szx;
-      block->szx = new_blk_size;
+      block->aszx = block->szx = new_blk_size;
       block->num <<= szx - block->szx;
       block->chunk_size = (size_t)1 << (new_blk_size + 4);
     }
@@ -1287,6 +1287,8 @@ coap_add_data_large_internal(coap_session_t *session,
       }
       blk_size = coap_flsll((long long)avail) - 4 - 1;
       block.num = block.num << (lg_xmit->blk_size - blk_size);
+      coap_log_debug("reduced Block size is %u, block number %u\n",
+                     1 << (blk_size + 4), block.num);
       lg_xmit->blk_size = blk_size;
       chunk = (size_t)1 << (lg_xmit->blk_size + 4);
       block.chunk_size = (uint32_t)chunk;
@@ -2483,7 +2485,7 @@ coap_block_check_q_block1_xmit(coap_session_t *session, coap_tick_t now, coap_ti
         block.num = lg_xmit->send_blocks.range[0].begin;
         offset = block.num * chunk;
         block.m = offset + chunk < lg_xmit->data_info->length;
-        block.szx = lg_xmit->blk_size;
+        block.aszx = block.szx = lg_xmit->blk_size;
         coap_send_q_blocks(session, lg_xmit, block, lg_xmit->sent_pdu, COAP_SEND_SKIP_PDU);
         if (*tim_rem > non_timeout) {
           *tim_rem = non_timeout;
@@ -2541,7 +2543,7 @@ coap_block_check_q_block2_xmit(coap_session_t *session, coap_tick_t now, coap_ti
         block.num = lg_xmit->send_blocks.range[0].begin;
         offset = block.num * chunk;
         block.m = offset + chunk < lg_xmit->data_info->length;
-        block.szx = lg_xmit->blk_size;
+        block.aszx = block.szx = lg_xmit->blk_size;
         if (block.num == (uint32_t)lg_xmit->last_block)
           coap_send_q_blocks(session, lg_xmit, block, lg_xmit->sent_pdu, COAP_SEND_SKIP_PDU);
         if (*tim_rem > non_timeout) {
@@ -3138,7 +3140,7 @@ coap_handle_request_send_block(coap_session_t *session,
   }
   if (request_cnt == 0) {
     /* Block2 or Q-Block2 not found - give them the first block */
-    block.szx = lg_xmit->blk_size;
+    block.aszx = block.szx = lg_xmit->blk_size;
     out_blocks[0].num = 0;
     out_blocks[0].is_continue = 0;
     request_cnt = 1;
@@ -3956,7 +3958,7 @@ q_block_1_check:
       max_block_szx = COAP_BLOCK_MAX_SIZE_GET(session->block_mode);
       if (!block.bert && saved_num == 0 && max_block_szx != -1 &&
           (unsigned int)max_block_szx < block.aszx) {
-        block.aszx = max_block_szx;
+        block.aszx = block.szx = max_block_szx;
       }
 
       /*
@@ -4289,13 +4291,12 @@ coap_handle_response_send_block(coap_session_t *session, coap_pdu_t *sent,
            * new block size
            */
           block.num = (uint32_t)((chunk >> (block.szx + 4)) - 1);
+          lg_xmit->blk_size = block.szx;
           chunk = (size_t)1 << (lg_xmit->blk_size + 4);
 #if COAP_Q_BLOCK_SUPPORT
           lg_xmit->send_blocks.range[0].begin = block.num;
           lg_xmit->send_blocks.range[0].end = (uint32_t)((lg_xmit->data_info->length -1) / chunk);
 #endif /* COAP_Q_BLOCK_SUPPORT */
-          lg_xmit->blk_size = block.szx;
-          chunk = (size_t)1 << (lg_xmit->blk_size + 4);
           coap_log_debug("new Block size is %u, block number %u completed\n",
                          1 << (block.szx + 4), block.num);
           block.bert = 0;
@@ -4502,7 +4503,7 @@ coap_handle_response_send_block(coap_session_t *session, coap_pdu_t *sent,
           if (block.num > (1 << 20) -1)
             goto fail_cbor;
           block.m = (block.num + 1) * chunk < lg_xmit->data_info->length;
-          block.szx = lg_xmit->blk_size;
+          block.aszx = block.szx = lg_xmit->blk_size;
 
           blocks_add_entry(&lg_xmit->send_blocks, block.num, block.m);
         }
