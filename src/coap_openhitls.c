@@ -2047,6 +2047,7 @@ coap_hitls_new_env(coap_session_t *session, coap_dtls_role_t role,
   if (!env)
     return NULL;
   memset(env, 0, sizeof(*env));
+  coap_ticks(&env->last_timeout);
   env->session = session;
   env->role = role;
   env->proto = proto;
@@ -3005,7 +3006,7 @@ coap_dtls_get_timeout(coap_session_t *session, coap_tick_t now) {
      * Timer already due: pace it so one I/O cycle does not fire DTLS timeouts
      * back-to-back and exhaust dtls_timeout_count prematurely.
      */
-    if (env->last_timeout + COAP_DTLS_RETRANSMIT_COAP_TICKS > now)
+    if (coap_ticks_gt(env->last_timeout + COAP_DTLS_RETRANSMIT_COAP_TICKS, now))
       return env->last_timeout + COAP_DTLS_RETRANSMIT_COAP_TICKS;
     env->last_timeout = now;
     return now;

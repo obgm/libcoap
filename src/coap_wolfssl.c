@@ -2409,7 +2409,7 @@ coap_dtls_get_timeout(coap_session_t *session, coap_tick_t now) {
   assert(session->state == COAP_SESSION_STATE_HANDSHAKE);
 
   scalar = 1 << w_env->retry_scalar;
-  if (w_env->last_timeout + COAP_DTLS_RETRANSMIT_COAP_TICKS * scalar > now) {
+  if (coap_ticks_gt(w_env->last_timeout + COAP_DTLS_RETRANSMIT_COAP_TICKS * scalar, now)) {
     /* Need to indicate remaining timeout time */
     return w_env->last_timeout + COAP_DTLS_RETRANSMIT_COAP_TICKS * scalar;
   }

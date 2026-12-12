@@ -2178,6 +2178,7 @@ coap_dtls_new_mbedtls_env(coap_session_t *c_session,
     return NULL;
   }
   memset(m_env, 0, sizeof(coap_mbedtls_env_t));
+  coap_ticks(&m_env->last_timeout);
 
   mbedtls_ssl_init(&m_env->ssl);
 #if !COAP_USE_PSA_CRYPTO
@@ -2789,7 +2790,7 @@ coap_dtls_get_timeout(coap_session_t *c_session, coap_tick_t now) {
   switch (ret) {
   case 0:
     /* int_ms has not timed out */
-    if (m_env->last_timeout + COAP_DTLS_RETRANSMIT_COAP_TICKS * scalar > now) {
+    if (coap_ticks_gt(m_env->last_timeout + COAP_DTLS_RETRANSMIT_COAP_TICKS * scalar, now)) {
       /* Need to indicate remaining timeout time */
       return m_env->last_timeout + COAP_DTLS_RETRANSMIT_COAP_TICKS * scalar;
     }
@@ -2801,7 +2802,7 @@ coap_dtls_get_timeout(coap_session_t *c_session, coap_tick_t now) {
     /*
      * Need to make sure that we do not do this too frequently
      */
-    if (m_env->last_timeout + COAP_DTLS_RETRANSMIT_COAP_TICKS * scalar > now) {
+    if (coap_ticks_gt(m_env->last_timeout + COAP_DTLS_RETRANSMIT_COAP_TICKS * scalar, now)) {
       return m_env->last_timeout + COAP_DTLS_RETRANSMIT_COAP_TICKS * scalar;
     }
 

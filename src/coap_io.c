@@ -382,7 +382,7 @@ coap_io_prepare_io_lkd(coap_context_t *ctx,
     if (coap_dtls_is_context_timeout()) {
       coap_tick_t tls_timeout = coap_dtls_get_context_timeout(ctx->dtls_context);
       if (tls_timeout > 0) {
-        if (tls_timeout < now + COAP_TICKS_PER_SECOND / 10)
+        if (coap_ticks_lt(tls_timeout, now + COAP_TICKS_PER_SECOND / 10))
           tls_timeout = now + COAP_TICKS_PER_SECOND / 10;
         coap_log_debug("** DTLS global timeout set to %dms\n",
                        (int)((tls_timeout - now) * 1000 / COAP_TICKS_PER_SECOND));
@@ -445,7 +445,7 @@ coap_io_prepare_io_lkd(coap_context_t *ctx,
         if (check_dtls_timeouts && s->state == COAP_SESSION_STATE_HANDSHAKE &&
             s->proto == COAP_PROTO_DTLS && s->tls) {
           coap_tick_t tls_timeout = coap_dtls_get_timeout(s, now);
-          while (tls_timeout > 0 && tls_timeout <= now) {
+          while (tls_timeout > 0 && coap_ticks_le(tls_timeout, now)) {
             coap_log_debug("** %s: DTLS retransmit timeout\n",
                            coap_session_str(s));
             if (coap_dtls_handle_timeout(s))
@@ -627,7 +627,7 @@ release_1:
     if (s->state == COAP_SESSION_STATE_HANDSHAKE &&
         s->proto == COAP_PROTO_DTLS && s->tls) {
       coap_tick_t tls_timeout = coap_dtls_get_timeout(s, now);
-      while (tls_timeout > 0 && tls_timeout <= now) {
+      while (tls_timeout > 0 && coap_ticks_le(tls_timeout, now)) {
         coap_log_debug("** %s: DTLS retransmit timeout\n", coap_session_str(s));
         if (coap_dtls_handle_timeout(s))
           goto release_2;
@@ -636,13 +636,11 @@ release_1:
           tls_timeout = coap_dtls_get_timeout(s, now);
         else {
           tls_timeout = 0;
-          s_timeout = 1;
+          timeout = 1;
         }
       }
       if (tls_timeout > 0 && tls_timeout - now < timeout)
-        s_timeout = tls_timeout - now;
-      if (s_timeout < timeout)
-        timeout = s_timeout;
+        timeout = tls_timeout - now;
     }
 
     /* Check if any client large receives are missing blocks */

@@ -1700,6 +1700,51 @@ t_tls_tests_create(void) {
   return 0;
 }
 
+#if COAP_CLIENT_SUPPORT && COAP_IPV4_SUPPORT
+static void
+t_tls_dtls_timeout_wrap(void) {
+  static const uint8_t psk[] = "secretPSK";
+  const coap_tick_t before_wrap = (coap_tick_t)0 - COAP_TICKS_PER_SECOND / 2;
+  coap_context_t *ctx;
+  coap_session_t *session;
+  coap_dtls_cpsk_t cpsk;
+  coap_address_t dst;
+  unsigned int num_sockets = 0;
+
+  if (!coap_dtls_is_supported() || !coap_dtls_psk_is_supported() ||
+      coap_dtls_is_context_timeout())
+    return;
+
+  ctx = coap_new_context(NULL);
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(ctx);
+  memset(&cpsk, 0, sizeof(cpsk));
+  cpsk.version = COAP_DTLS_CPSK_SETUP_VERSION;
+  cpsk.psk_info.identity.s = (const uint8_t *)"id";
+  cpsk.psk_info.identity.length = 2;
+  cpsk.psk_info.key.s = psk;
+  cpsk.psk_info.key.length = sizeof(psk) - 1;
+  coap_address_init(&dst);
+  dst.addr.sin.sin_family = AF_INET;
+  dst.addr.sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  dst.size = sizeof(dst.addr.sin);
+  coap_address_set_port(&dst, 20019);
+
+  session = coap_new_client_session_psk2(ctx, NULL, &dst, COAP_PROTO_DTLS,
+                                         &cpsk);
+  CU_ASSERT_PTR_NOT_NULL(session);
+  if (session && session->state == COAP_SESSION_STATE_HANDSHAKE) {
+    coap_lock_lock(CU_FAIL_FATAL("cannot lock libcoap"));
+    coap_io_prepare_io_lkd(ctx, NULL, 0, &num_sockets, before_wrap);
+    coap_lock_unlock();
+    CU_ASSERT_EQUAL(session->dtls_timeout_count, 0);
+    CU_ASSERT_EQUAL(session->state, COAP_SESSION_STATE_HANDSHAKE);
+  }
+  if (session)
+    coap_session_release(session);
+  coap_free_context(ctx);
+}
+#endif /* COAP_CLIENT_SUPPORT && COAP_IPV4_SUPPORT */
+
 CU_pSuite
 t_init_tls_tests(void) {
   CU_pSuite suite;
@@ -1738,6 +1783,9 @@ t_init_tls_tests(void) {
 #endif /* COAP_SERVER_SUPPORT && COAP_IPV4_SUPPORT */
 #if COAP_CLIENT_SUPPORT
   TLS_TEST(suite, t_tls11);
+#if COAP_IPV4_SUPPORT
+  TLS_TEST(suite, t_tls_dtls_timeout_wrap);
+#endif /* COAP_IPV4_SUPPORT */
 #endif /* COAP_CLIENT_SUPPORT */
 #if COAP_OSCORE_SUPPORT
   TLS_TEST(suite, t_tls12);
