@@ -1449,7 +1449,8 @@ coap_endpoint_get_session(coap_endpoint_t *endpoint,
                    "large. New request ignored\n");
     return NULL;
   }
-  if (endpoint->context->current_server_sessions >= endpoint->context->max_server_sessions) {
+  if (endpoint->context->max_server_sessions > 0 &&
+      endpoint->context->current_server_sessions >= endpoint->context->max_server_sessions) {
     if (oldest) {
       coap_handle_event_lkd(oldest->context, COAP_EVENT_SERVER_SESSION_DEL, oldest);
       coap_session_free(oldest);
