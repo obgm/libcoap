@@ -667,6 +667,51 @@ done:
 #endif /* COAP_SERVER_SUPPORT */
 
 #if COAP_SERVER_SUPPORT
+static void
+t_session_unlimited_server_sessions(void) {
+  coap_context_t *l_ctx;
+  coap_endpoint_t *ep;
+  coap_packet_t packet;
+  coap_address_t laddr;
+  coap_session_t *first, *second;
+  coap_tick_t now;
+
+  coap_address_init(&laddr);
+  laddr.size = sizeof(struct sockaddr_in6);
+  laddr.addr.sin6.sin6_family = AF_INET6;
+  laddr.addr.sin6.sin6_addr = in6addr_loopback;
+  laddr.addr.sin6.sin6_port = 0;
+
+  l_ctx = coap_new_context(NULL);
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(l_ctx);
+  coap_context_set_max_server_sessions(l_ctx, 0);
+  ep = coap_new_endpoint(l_ctx, &laddr, COAP_PROTO_UDP);
+  CU_ASSERT_PTR_NOT_NULL(ep);
+  if (!ep)
+    goto done;
+
+  memset(&packet, 0, sizeof(packet));
+  coap_address_copy(&packet.addr_info.local, &ep->bind_addr);
+  coap_address_copy(&packet.addr_info.remote, &ep->bind_addr);
+  coap_address_set_port(&packet.addr_info.remote, 20010);
+  coap_ticks(&now);
+
+  coap_lock_lock(goto done);
+  first = coap_endpoint_get_session(ep, &packet, now);
+  CU_ASSERT_PTR_NOT_NULL(first);
+  if (first) {
+    coap_address_set_port(&packet.addr_info.remote, 20011);
+    second = coap_endpoint_get_session(ep, &packet, now);
+    CU_ASSERT_PTR_NOT_NULL(second);
+    CU_ASSERT(first != second);
+    CU_ASSERT_EQUAL(l_ctx->current_server_sessions, 2);
+  }
+  coap_lock_unlock();
+
+done:
+  coap_free_context(l_ctx);
+}
+
 static int
 t_idle_session_check(coap_tick_t last_rx_tx, coap_tick_t now, unsigned int *wait_ms) {
   coap_context_t *l_ctx;
@@ -1423,6 +1468,7 @@ t_init_session_tests(void) {
   SESSION_TEST(suite, t_session_max_transmit_time);
   SESSION_TEST(suite, t_io_next_timeout_wrap);
 #if COAP_SERVER_SUPPORT
+  SESSION_TEST(suite, t_session_unlimited_server_sessions);
   SESSION_TEST(suite, t_session_notify_send_fail);
   SESSION_TEST(suite, t_session_cid_new_address);
   SESSION_TEST(suite, t_session_idle_timeout_wrap);
