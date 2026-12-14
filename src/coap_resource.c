@@ -682,8 +682,36 @@ coap_delete_resource_lkd(coap_resource_t *resource) {
   coap_lock_check_locked();
 
   if (resource->ref) {
+    if (!resource->delete_pending && context && !resource->is_unknown &&
+        !resource->is_proxy_uri) {
+      /*
+       * Application is deleting a resource that is currently in use (e.g. a
+       * handler is running). Keep it on context->resources, so that it is
+       * still cleaned up, but under a unique pseudo uri_path so that it can no
+       * longer be found by, or clash with, a new resource using the same
+       * uri_path. It is freed when the last reference is released.
+       */
+      static uint64_t pending_count = 0;
+      uint8_t key[1 + sizeof(uint64_t)];
+      coap_str_const_t *pseudo;
+
+      key[0] = 0;
+      pending_count++;
+      memcpy(&key[1], &pending_count, sizeof(pending_count));
+      pseudo = coap_new_str_const(key, sizeof(key));
+      if (pseudo) {
+        RESOURCES_DELETE(context->resources, resource);
+        resource->orig_uri_path = resource->uri_path;
+        resource->uri_path = pseudo;
+        RESOURCES_ADD(context->resources, resource);
+        resource->delete_pending = 1;
+        return 1;
+      }
+    }
     resource->ref--;
-    return 1;
+    if (resource->ref || !resource->delete_pending)
+      return 1;
+    /* Last reference of a resource already deleted by the application */
   }
   if (context && context->context_going_away) {
     deleting = COAP_DELETING_RESOURCE_ON_EXIT;
@@ -709,6 +737,14 @@ coap_delete_resource_lkd(coap_resource_t *resource) {
     }
   }
 
+  if (resource->delete_pending) {
+    /* Restore the real uri_path (for callbacks); the pseudo one is freed */
+    coap_delete_str_const(resource->uri_path);
+    resource->uri_path = resource->orig_uri_path;
+    resource->orig_uri_path = NULL;
+    resource->delete_pending = 0;
+  }
+
   /* and free its allocated memory */
   coap_free_resource(resource, deleting);
 
@@ -717,6 +753,12 @@ coap_delete_resource_lkd(coap_resource_t *resource) {
 
 int
 coap_resource_release_lkd(coap_resource_t *resource) {
+  if (resource->ref) {
+    resource->ref--;
+    if (resource->ref == 0 && resource->delete_pending)
+      return coap_delete_resource_lkd(resource);
+    return 1;
+  }
   return coap_delete_resource_lkd(resource);
 }
 

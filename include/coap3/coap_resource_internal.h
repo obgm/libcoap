@@ -65,6 +65,7 @@ struct coap_resource_t {
   unsigned int is_reverse_proxy:1; /**< resource created for reverse proxy URI handler */
   unsigned int list_being_traversed:1; /**< resource subscriber list being traversed */
   unsigned int is_dynamic:1;     /**< create unknown resource dynamically */
+  unsigned int delete_pending:1; /**< deleted by application while still referenced */
 
   uint32_t ref;                  /**< Resource reference count */
   /**
@@ -88,6 +89,8 @@ struct coap_resource_t {
    */
   coap_str_const_t *uri_path;  /**< the key used for hash lookup for this
                                     resource */
+  coap_str_const_t *orig_uri_path; /**< real uri_path while delete_pending (uri_path is then
+                                        a unique pseudo path) */
   int flags; /**< zero or more COAP_RESOURCE_FLAGS_* or'd together */
 
   /**
