@@ -5182,7 +5182,7 @@ coap_dispatch_pdu(coap_context_t *context, coap_session_t *session,
        * decrypting, so that a request re-sent while decrypting (4.01 + Echo,
        * Appendix B.2) goes out ahead of anything already queued.
        */
-      if (sent && sent->pdu->type == COAP_MESSAGE_CON && session->con_active) {
+      if (sent && pdu->type == COAP_MESSAGE_ACK && session->con_active) {
         session->con_active--;
         con_released = 1;
       }
