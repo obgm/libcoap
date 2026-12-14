@@ -211,8 +211,10 @@ struct coap_lg_crcv_t {
   uint16_t content_format; /**< Content format for the set of blocks */
   uint8_t last_type;     /**< Last request type (CON/NON) */
   uint8_t initial;       /**< If set, has not been used yet */
+  uint8_t restart_observe; /**< Keep Observe when a restart response has no Observe */
   uint16_t block_option; /**< Block option in use */
   uint16_t retry_counter; /**< Retry counter (part of state token) */
+  uint16_t body_token;   /**< First pseudo-token retry for the current body */
   size_t total_len;      /**< Length as indicated by SIZE2 option */
   coap_binary_t *body_data; /**< Used for re-assembling entire body */
   coap_binary_t *app_token; /**< app requesting PDU token */
