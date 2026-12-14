@@ -4770,6 +4770,65 @@ coap_call_response_handler(coap_session_t *session,
   coap_free_type(COAP_STRING, body_data);
 }
 
+static int
+coap_retry_response_seen(coap_session_t *session, coap_mid_t mid) {
+  coap_retry_response_t *entry, *tmp;
+  coap_tick_t now;
+  int found = 0;
+
+  coap_ticks(&now);
+  LL_FOREACH_SAFE(session->retry_responses, entry, tmp) {
+    if (!coap_ticks_lt(now, entry->expires)) {
+      LL_DELETE(session->retry_responses, entry);
+      coap_free_type(COAP_STRING, entry);
+    } else if (entry->mid == mid) {
+      found = 1;
+    }
+  }
+  return found;
+}
+
+static int
+coap_remember_retry_response(coap_session_t *session, coap_mid_t mid) {
+  coap_retry_response_t *entry;
+  coap_tick_t now;
+
+  /* Discard expired entries before allocating another one. */
+  coap_retry_response_seen(session, mid);
+  entry = coap_malloc_type(COAP_STRING, sizeof(*entry));
+  if (!entry)
+    return 0;
+  coap_ticks(&now);
+  entry->mid = mid;
+  entry->expires = now + (coap_tick_t)COAP_EXCHANGE_LIFETIME(session) *
+                   COAP_TICKS_PER_SECOND;
+  LL_PREPEND(session->retry_responses, entry);
+  return 1;
+}
+
+static coap_lg_crcv_t *
+coap_find_response_lg_crcv(coap_session_t *session, coap_pdu_t *pdu) {
+  coap_lg_crcv_t *lg_crcv;
+
+  /* Application tokens may coincide with another request's pseudo-token base. */
+  LL_FOREACH(session->lg_crcv, lg_crcv) {
+    if (coap_binary_equal(&pdu->actual_token, lg_crcv->app_token) &&
+        coap_address_equals(&lg_crcv->upstream, &session->addr_info.remote))
+      return lg_crcv;
+  }
+  lg_crcv = coap_find_lg_crcv(session, pdu);
+  if (lg_crcv && !coap_binary_equal(&pdu->actual_token, lg_crcv->app_token)) {
+    uint8_t token[8];
+    uint64_t value = STATE_TOKEN_FULL(lg_crcv->state_token, lg_crcv->retry_counter);
+    size_t token_len = coap_encode_var_safe8(token, sizeof(token), value);
+
+    if (token_len != pdu->actual_token.length ||
+        memcmp(token, pdu->actual_token.s, token_len) != 0)
+      return NULL;
+  }
+  return lg_crcv;
+}
+
 static void
 handle_response(coap_context_t *context, coap_session_t *session,
                 coap_pdu_t *sent, coap_pdu_t *rcvd) {
@@ -4859,8 +4918,12 @@ handle_response(coap_context_t *context, coap_session_t *session,
       rcvd->code == COAP_RESPONSE_CODE(503)) {
     /* Informative multicast observe response.  Not a server struggle. */
   } else if (rcvd->code == COAP_RESPONSE_CODE(503) || rcvd->code == COAP_RESPONSE_CODE(429)) {
-    if (!sent && session->lg_crcv)
-      sent = session->lg_crcv->sent_pdu;
+    if (!sent) {
+      coap_lg_crcv_t *lg_crcv = coap_find_response_lg_crcv(session, rcvd);
+
+      if (lg_crcv)
+        sent = lg_crcv->sent_pdu;
+    }
 
     if (sent) {
       /* sent is not active, so safe to reuse */
@@ -4868,25 +4931,44 @@ handle_response(coap_context_t *context, coap_session_t *session,
       /* Need to resend request in max_age seconds */
       size_t max_age = 60;
       coap_queue_t *node = coap_new_node();
-
-      if (!node) {
-        coap_log_debug("retransmit delay: insufficient memory\n");
-        return;
-      }
+      coap_mid_t old_mid = sent->mid;
 
       option = coap_check_option(rcvd, COAP_OPTION_MAXAGE, &opt_iter);
       if (option)
         max_age = coap_decode_var_bytes(coap_opt_value(option),
                                         coap_opt_length(option));
 
-      coap_pdu_reference_lkd(sent);
+      if (!node) {
+        coap_log_warn("retransmit delay: insufficient memory\n");
+        goto report_retry_response;
+      }
+      if (max_age > UINT_MAX / COAP_TICKS_PER_SECOND ||
+          !coap_update_option(sent, COAP_OPTION_RTAG,
+                              coap_encode_var_safe(buf, sizeof(buf),
+                                                   ++session->tx_rtag),
+                              buf)) {
+        coap_log_warn("retransmit delay: cannot prepare request\n");
+        coap_free_node(node);
+        goto report_retry_response;
+      }
       sent->mid = coap_new_message_id_lkd(session);
-      coap_update_option(sent,
-                         COAP_OPTION_RTAG,
-                         coap_encode_var_safe(buf, sizeof(buf),
-                                              ++session->tx_rtag),
-                         buf);
-      coap_pdu_encode_header(sent, session->proto);
+      if (!coap_pdu_encode_header(sent, session->proto)) {
+        coap_log_warn("retransmit delay: cannot encode request\n");
+        sent->mid = old_mid;
+        coap_free_node(node);
+        goto report_retry_response;
+      }
+      if (COAP_PROTO_NOT_RELIABLE(session->proto) &&
+          rcvd->type == COAP_MESSAGE_CON &&
+          !coap_remember_retry_response(session, rcvd->mid)) {
+        coap_log_warn("retransmit delay: cannot remember response\n");
+        sent->mid = old_mid;
+        coap_pdu_encode_header(sent, session->proto);
+        coap_free_node(node);
+        goto report_retry_response;
+      }
+
+      coap_pdu_reference_lkd(sent);
       node->id = sent->mid;
       node->pdu = sent;
       coap_log_debug("   %s: mid=0x%04x: re-request delayed for %u secs\n",
@@ -4896,7 +4978,12 @@ handle_response(coap_context_t *context, coap_session_t *session,
       node->timeout = (unsigned int)max_age * COAP_TICKS_PER_SECOND;
       /* Use this to delay transmission */
       coap_wait_ack(session->context, session, node);
+      coap_send_ack_lkd(session, rcvd);
+      session->last_con_handler_res = COAP_RESPONSE_OK;
+      return;
     }
+report_retry_response:
+    coap_call_response_handler(session, sent, rcvd, NULL);
     return;
   }
 
@@ -5340,17 +5427,7 @@ coap_dispatch_pdu(coap_context_t *context, coap_session_t *session,
          * the first separate response.
          * See if there already is a lg_crcv set up.
          */
-        coap_lg_crcv_t *lg_crcv;
-        uint64_t token_match =
-            STATE_TOKEN_BASE(coap_decode_var_bytes8(sent->pdu->actual_token.s,
-                                                    sent->pdu->actual_token.length));
-
-        LL_FOREACH(session->lg_crcv, lg_crcv) {
-          if (token_match == STATE_TOKEN_BASE(lg_crcv->state_token) ||
-              coap_binary_equal(&sent->pdu->actual_token, lg_crcv->app_token)) {
-            break;
-          }
-        }
+        coap_lg_crcv_t *lg_crcv = coap_find_response_lg_crcv(session, sent->pdu);
         if (!lg_crcv) {
           /*
            * Need to set up a lg_crcv as it was not set up in coap_send()
@@ -5490,14 +5567,6 @@ coap_dispatch_pdu(coap_context_t *context, coap_session_t *session,
     break;
 
   case COAP_MESSAGE_CON:
-    /* In a lossy context, the ACK of a separate response may have
-     * been lost, so we need to stop retransmitting requests with the
-     * same token. Matching on token potentially containing ext length bytes.
-     */
-    /* find message token in sendqueue to stop retransmission */
-    if (pdu->code != 0)
-      coap_remove_from_queue_token(&context->sendqueue, session, &pdu->actual_token, &sent);
-
     /* check for oscore issue or unknown critical options in non-signaling messages */
     if (oscore_invalid ||
         (!COAP_PDU_IS_SIGNALING(pdu) &&
@@ -5518,6 +5587,17 @@ coap_dispatch_pdu(coap_context_t *context, coap_session_t *session,
       }
       goto cleanup;
     }
+#if COAP_CLIENT_SUPPORT
+    if ((pdu->code == COAP_RESPONSE_CODE(503) ||
+         pdu->code == COAP_RESPONSE_CODE(429)) &&
+        coap_retry_response_seen(session, pdu->mid)) {
+      coap_send_ack_lkd(session, pdu);
+      goto cleanup;
+    }
+#endif /* COAP_CLIENT_SUPPORT */
+    /* A separate response stops retransmission of the matching request. */
+    if (pdu->code != 0)
+      coap_remove_from_queue_token(&context->sendqueue, session, &pdu->actual_token, &sent);
     break;
   default:
     break;

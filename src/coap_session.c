@@ -555,6 +555,18 @@ coap_make_session(coap_proto_t proto, coap_session_type_t type,
   return session;
 }
 
+#if COAP_CLIENT_SUPPORT
+static void
+coap_clear_retry_responses(coap_session_t *session) {
+  coap_retry_response_t *entry, *tmp;
+
+  LL_FOREACH_SAFE(session->retry_responses, entry, tmp) {
+    LL_DELETE(session->retry_responses, entry);
+    coap_free_type(COAP_STRING, entry);
+  }
+}
+#endif /* COAP_CLIENT_SUPPORT */
+
 void
 coap_session_mfree(coap_session_t *session) {
   coap_queue_t *q;
@@ -566,6 +578,8 @@ coap_session_mfree(coap_session_t *session) {
 #endif /* COAP_PROXY_SUPPORT */
 #if COAP_CLIENT_SUPPORT
   coap_lg_crcv_t *lg_crcv, *etmp;
+
+  coap_clear_retry_responses(session);
 
   /* Need to do this before (D)TLS and socket is closed down */
   LL_FOREACH_SAFE(session->lg_crcv, lg_crcv, etmp) {
@@ -1214,6 +1228,7 @@ coap_session_disconnected_do_it_lkd(coap_session_t *session, coap_nack_reason_t 
   }
 #if COAP_CLIENT_SUPPORT
   session->doing_send_recv = 0;
+  coap_clear_retry_responses(session);
 #endif /* COAP_CLIENT_SUPPORT */
 #if COAP_CLIENT_SUPPORT
   if (!sent_nack && session->lg_crcv) {
