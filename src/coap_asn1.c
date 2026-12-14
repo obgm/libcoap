@@ -193,56 +193,59 @@ coap_asn1_split_r_s(coap_binary_t *asn1, size_t size) {
   int constructed;
   int class;
   const uint8_t *acp = asn1->s;
+  size_t alen = asn1->length;
+  size_t half = size / 2;
   coap_asn1_tag_t tag;
   size_t len;
   coap_binary_t *sign;
 
-  if (asn1->s[0] != 0x30)
+  if (alen == 0 || asn1->s[0] != 0x30)
     return NULL;
 
-  tag = asn1_tag_c(&acp, &size, &constructed, &class);
+  tag = asn1_tag_c(&acp, &alen, &constructed, &class);
   if (tag == COAP_ASN1_FAIL)
     return NULL;
-  len = asn1_len(&acp, &size);
+  len = asn1_len(&acp, &alen);
   if (len == 0)
     return NULL;
 
-  tag = asn1_tag_c(&acp, &size, &constructed, &class);
+  tag = asn1_tag_c(&acp, &alen, &constructed, &class);
   if (tag == COAP_ASN1_FAIL)
     return NULL;
-  len = asn1_len(&acp, &size);
+  len = asn1_len(&acp, &alen);
   if (tag != COAP_ASN1_INTEGER)
     return NULL;
   sign = coap_new_binary(size);
   if (sign == NULL)
     return NULL;
-  if (len < size/2) {
+  if (len < half) {
     /* pad with leading 0s */
-    memset(&sign->s[0], 0, size/2 - len);
-    memcpy(&sign->s[size/2 - len], acp, len);
+    memset(&sign->s[0], 0, half - len);
+    memcpy(&sign->s[half - len], acp, len);
   } else {
     /* drop leading 0s if needed */
-    memcpy(&sign->s[0], acp + len - size/2, len);
+    memcpy(&sign->s[0], acp + len - half, half);
   }
 
   acp += len;
-  tag = asn1_tag_c(&acp, &size, &constructed, &class);
+  alen -= len;
+  tag = asn1_tag_c(&acp, &alen, &constructed, &class);
   if (tag == COAP_ASN1_FAIL) {
     coap_delete_binary(sign);
     return NULL;
   }
-  len = asn1_len(&acp, &size);
+  len = asn1_len(&acp, &alen);
   if (tag != COAP_ASN1_INTEGER) {
     coap_delete_binary(sign);
     return NULL;
   }
-  if (len < size/2) {
+  if (len < half) {
     /* pad with leading 0s */
-    memset(&sign->s[size/2], 0, size/2 - len);
-    memcpy(&sign->s[size/2 + size/2 - len], acp, len);
+    memset(&sign->s[half], 0, half - len);
+    memcpy(&sign->s[half + half - len], acp, len);
   } else {
     /* drop leading 0s if needed */
-    memcpy(&sign->s[size/2], acp + len - size/2, len);
+    memcpy(&sign->s[half], acp + len - half, half);
   }
   return sign;
 }
