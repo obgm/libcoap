@@ -466,6 +466,74 @@ t_async_delay_wrap(void) {
   coap_free_context(context);
 }
 
+static unsigned int async_repeat_runs;
+
+static void
+async_repeat_handler(coap_resource_t *resource COAP_UNUSED,
+                     coap_session_t *s,
+                     const coap_pdu_t *request,
+                     const coap_string_t *query COAP_UNUSED,
+                     coap_pdu_t *response) {
+  if (coap_find_async(s, coap_pdu_get_token(request))) {
+    coap_pdu_set_code(response, COAP_RESPONSE_CODE_CONTENT);
+    return;
+  }
+  async_repeat_runs++;
+  coap_register_async(s, request, 0);
+}
+
+static void
+t_async_repeat_request(void) {
+  static const uint8_t token = 1;
+  coap_context_t *context = coap_new_context(NULL);
+  coap_resource_t *resource;
+  coap_session_t *s = NULL;
+  coap_pdu_t *request = NULL;
+  coap_async_t *async;
+  coap_tick_t now;
+
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(context);
+  resource = coap_resource_init(coap_make_str_const("async"), 0);
+  CU_ASSERT_PTR_NOT_NULL(resource);
+  if (!resource)
+    goto done;
+  coap_register_request_handler(resource, COAP_REQUEST_GET, async_repeat_handler);
+  coap_add_resource(context, resource);
+  s = coap_new_client_session(context, NULL, coap_session_get_addr_remote(session),
+                              COAP_PROTO_UDP);
+  request = coap_pdu_init(COAP_MESSAGE_CON, COAP_REQUEST_CODE_GET, 0x1234, 32);
+  CU_ASSERT_PTR_NOT_NULL(s);
+  CU_ASSERT_PTR_NOT_NULL(request);
+  if (!s || !request)
+    goto done;
+  CU_ASSERT(coap_add_token(request, 1, &token));
+  CU_ASSERT(coap_add_option(request, COAP_OPTION_URI_PATH, 5, (const uint8_t *)"async"));
+  async_repeat_runs = 0;
+
+  coap_lock_lock(goto done);
+  coap_dispatch(context, s, request);
+  coap_lock_unlock();
+  async = coap_find_async(s, coap_pdu_get_token(request));
+  CU_ASSERT_PTR_NOT_NULL(async);
+  if (!async)
+    goto done;
+  coap_async_trigger(async);
+  coap_ticks(&now);
+  t_check_async_at(context, now, NULL);
+  CU_ASSERT_PTR_NULL(coap_find_async(s, coap_pdu_get_token(request)));
+
+  coap_lock_lock(goto done);
+  coap_dispatch(context, s, request);
+  coap_lock_unlock();
+  CU_ASSERT_EQUAL(async_repeat_runs, 1);
+
+done:
+  coap_delete_pdu(request);
+  if (s)
+    coap_session_release(s);
+  coap_free_context(context);
+}
+
 static coap_address_t observe_expected_local;
 static coap_async_t *observe_async;
 static unsigned int observe_calls;
@@ -1718,6 +1786,7 @@ t_init_session_tests(void) {
 #if COAP_SERVER_SUPPORT && COAP_ASYNC_SUPPORT
   SESSION_TEST(suite, t_async_limits);
   SESSION_TEST(suite, t_async_delay_wrap);
+  SESSION_TEST(suite, t_async_repeat_request);
   SESSION_TEST(suite, t_observe_local_address);
 #endif
 #if COAP_SERVER_SUPPORT && COAP_WITH_OBSERVE_PERSIST && defined(HAVE_UNISTD_H) && !defined(_WIN32)
