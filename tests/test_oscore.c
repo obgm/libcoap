@@ -2581,6 +2581,45 @@ t_oscore_option_b_2_wrap(void) {
   CU_ASSERT(memcmp(&option_buffer[12], key_id_data, 8) == 0);
 }
 
+/*
+ * The Sender Key, Recipient Key and Common IV are sized from the AEAD
+ * algorithm's key and nonce lengths, and oscore_generate_nonce() XORs 13
+ * bytes out of the Common IV.
+ */
+static void
+t_oscore_aead_alg_16_64_256(void) {
+  static const char conf_data[] =
+      "master_secret,hex,\"0102030405060708090a0b0c0d0e0f10\"\n"
+      "sender_id,hex,\"01\"\n"
+      "recipient_id,hex,\"02\"\n"
+      "aead_alg,text,\"AES-CCM-16-64-256\"\n";
+  const coap_str_const_t conf = { sizeof(conf_data) - 1,
+                                  (const uint8_t *)conf_data
+                                };
+  coap_oscore_conf_t *oscore_conf;
+
+  if (!coap_crypto_check_cipher_alg(COSE_ALGORITHM_AES_CCM_16_64_256))
+    return;
+
+  CU_ASSERT(cose_key_len(COSE_ALGORITHM_AES_CCM_16_64_256) == 32);
+  CU_ASSERT(cose_nonce_len(COSE_ALGORITHM_AES_CCM_16_64_256) == 13);
+  CU_ASSERT(cose_tag_len(COSE_ALGORITHM_AES_CCM_16_64_256) == 8);
+
+  oscore_conf = coap_new_oscore_conf(conf, NULL, NULL, 0);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(oscore_conf);
+  coap_context_oscore_server(ctx, oscore_conf);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(ctx->p_osc_ctx);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(ctx->p_osc_ctx->common_iv);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(ctx->p_osc_ctx->sender_context->sender_key);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(ctx->p_osc_ctx->recipient_chain->recipient_key);
+
+  CU_ASSERT(ctx->p_osc_ctx->common_iv->length == 13);
+  CU_ASSERT(ctx->p_osc_ctx->sender_context->sender_key->length == 32);
+  CU_ASSERT(ctx->p_osc_ctx->recipient_chain->recipient_key->length == 32);
+fail:
+  oscore_free_contexts(ctx);
+}
+
 static uint8_t t_oscore_sent_code;
 
 static ssize_t
@@ -2968,6 +3007,7 @@ t_init_oscore_tests(void) {
     OSCORE_TEST(t_cbor_large_value);
 
     OSCORE_TEST(t_oscore_option_b_2_wrap);
+    OSCORE_TEST(t_oscore_aead_alg_16_64_256);
 #if COAP_CLIENT_SUPPORT
     OSCORE_TEST(t_oscore_decrypt_fail_nstart);
     OSCORE_TEST(t_oscore_echo_nstart);
