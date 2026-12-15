@@ -1610,7 +1610,7 @@ coap_client_delay_first(coap_session_t *session) {
      * continuing.. Response handler has to clear doing_first if not an error.
      */
     coap_session_hold_lkd(session);
-    while (session->doing_first != 0) {
+    while (session->doing_first != 0 && coap_netif_available(session)) {
       int result = coap_io_process_lkd(session->context, 1000);
 
       if (result < 0) {

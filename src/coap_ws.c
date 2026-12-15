@@ -597,6 +597,7 @@ coap_ws_read(coap_session_t *session, uint8_t *data, size_t datalen) {
       if (coap_netif_available(session)) {
         session->sock.lfunc[COAP_LAYER_WS].l_write(session, (uint8_t *)buf,
                                                    strlen(buf));
+        session->sock.lfunc[COAP_LAYER_WS].l_close(session);
       }
       coap_session_disconnected_lkd(session, COAP_NACK_WS_LAYER_FAILED);
       return -1;
