@@ -1901,7 +1901,7 @@ coap_send_lkd(coap_session_t *session, coap_pdu_t *pdu) {
                                    pdu->actual_token.s, NULL, COAP_BOOL_TRUE);
       if (new) {
         if (coap_get_data(pdu, &data_len, &data)) {
-          coap_add_data(pdu, data_len, data);
+          coap_add_data(new, data_len, data);
         }
         coap_log_debug("*  Retransmitting PDU with Uri-Path-Abbrev replaced (3)\n");
         coap_delete_pdu_lkd(pdu);

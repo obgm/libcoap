@@ -259,6 +259,102 @@ t_block_bert_callback_put(void) {
 }
 #endif /* ! COAP_DISABLE_TCP && COAP_IPV4_SUPPORT */
 
+#if COAP_IPV4_SUPPORT
+static size_t upa_post_count;
+static char upa_post_data[16];
+
+static void
+upa_post_handler(coap_resource_t *resource COAP_UNUSED,
+                 coap_session_t *session COAP_UNUSED,
+                 const coap_pdu_t *request,
+                 const coap_string_t *query COAP_UNUSED,
+                 coap_pdu_t *response) {
+  size_t len;
+  const uint8_t *data;
+
+  upa_post_count++;
+  upa_post_data[0] = '\000';
+  if (coap_get_data(request, &len, &data) && len < sizeof(upa_post_data)) {
+    memcpy(upa_post_data, data, len);
+    upa_post_data[len] = '\000';
+  }
+  coap_pdu_set_code(response, COAP_RESPONSE_CODE_CHANGED);
+}
+
+static int
+upa_send_post(coap_context_t *ctx, coap_session_t *session,
+              const char *payload) {
+  coap_pdu_t *pdu;
+  uint8_t buf[4];
+  uint8_t token[8];
+  size_t token_len;
+  size_t count = upa_post_count;
+  unsigned int i;
+
+  pdu = coap_new_pdu(COAP_MESSAGE_CON, COAP_REQUEST_CODE_POST, session);
+  if (!pdu)
+    return 0;
+  coap_session_new_token(session, &token_len, token);
+  coap_add_token(pdu, token_len, token);
+  coap_add_option(pdu, COAP_OPTION_URI_PATH_ABB,
+                  coap_encode_var_safe(buf, sizeof(buf), 1), buf);
+  coap_add_data(pdu, strlen(payload), (const uint8_t *)payload);
+  if (coap_send(session, pdu) == COAP_INVALID_MID)
+    return 0;
+  for (i = 0; i < 50 && upa_post_count == count; i++)
+    coap_io_process(ctx, 10);
+  return upa_post_count == count + 1;
+}
+
+/* A server that does not know a Uri-Path-Abbrev value returns 4.02.  The
+ * client must then retry using the coap_upa_client_fallback() mapping, and
+ * keep the payload for this and any later request on the session. */
+static void
+t_block_upa_client_fallback(void) {
+  static coap_upa_abbrev_t fallback[] = { { 1, ".well-known/rd" } };
+  coap_context_t *ctx = coap_new_context(NULL);
+  coap_address_t addr;
+  coap_endpoint_t *ep;
+  coap_session_t *client = NULL;
+  coap_resource_t *resource;
+
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(ctx);
+  coap_context_set_block_mode(ctx, COAP_BLOCK_USE_LIBCOAP);
+  coap_address_init(&addr);
+  addr.size = sizeof(struct sockaddr_in);
+  addr.addr.sin.sin_family = AF_INET;
+  addr.addr.sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  ep = coap_new_endpoint(ctx, &addr, COAP_PROTO_UDP);
+  CU_ASSERT_PTR_NOT_NULL(ep);
+  if (!ep)
+    goto done;
+  resource = coap_resource_init(coap_make_str_const(".well-known/rd"), 0);
+  CU_ASSERT_PTR_NOT_NULL(resource);
+  if (!resource)
+    goto done;
+  coap_register_handler(resource, COAP_REQUEST_POST, upa_post_handler);
+  coap_add_resource(ctx, resource);
+  /* No coap_upa_server_mapping(), so the server rejects the abbreviation */
+  coap_upa_client_fallback(fallback, 1);
+  client = coap_new_client_session(ctx, NULL, &ep->bind_addr, COAP_PROTO_UDP);
+  CU_ASSERT_PTR_NOT_NULL(client);
+  if (!client)
+    goto done;
+
+  upa_post_count = 0;
+  CU_ASSERT(upa_send_post(ctx, client, "first"));
+  CU_ASSERT_STRING_EQUAL(upa_post_data, "first");
+  CU_ASSERT(upa_send_post(ctx, client, "second"));
+  CU_ASSERT_STRING_EQUAL(upa_post_data, "second");
+
+done:
+  coap_upa_client_fallback(NULL, 0);
+  if (client)
+    coap_session_release(client);
+  coap_free_context(ctx);
+}
+#endif /* COAP_IPV4_SUPPORT */
+
 /* Cancelling an observe whose request body was built by
  * coap_add_data_large_request_app() must get the body from the
  * application callback again. */
@@ -1474,6 +1570,9 @@ t_init_block_tests(void) {
 #if !COAP_DISABLE_TCP && COAP_IPV4_SUPPORT
   BLOCK_TEST(suite, t_block_bert_callback_put);
 #endif /* ! COAP_DISABLE_TCP && COAP_IPV4_SUPPORT */
+#if COAP_IPV4_SUPPORT
+  BLOCK_TEST(suite, t_block_upa_client_fallback);
+#endif /* COAP_IPV4_SUPPORT */
   BLOCK_TEST(suite, t_block_block1_size1);
   BLOCK_TEST(suite, t_block_block1_after_last);
   BLOCK_TEST(suite, t_block_block1_szx_downshift);

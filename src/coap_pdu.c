@@ -297,7 +297,10 @@ coap_pdu_duplicate_lkd(const coap_pdu_t *old_pdu,
 
         value = coap_decode_var_bytes(coap_opt_value(option),
                                       coap_opt_length(option));
-        exp = coap_map_abbrev_uri_path(coap_upa_server_mapping_chain, value);
+        exp = coap_map_abbrev_uri_path(coap_upa_client_fallback_chain, value);
+        if (!exp) {
+          exp = coap_map_abbrev_uri_path(coap_upa_server_mapping_chain, value);
+        }
         if (exp) {
           while (exp) {
             const char *next = strchr(exp, '/');
