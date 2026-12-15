@@ -870,7 +870,7 @@ cert_verify_gnutls(gnutls_session_t g_session) {
   int alert = GNUTLS_A_BAD_CERTIFICATE;
   int ret;
   coap_gnutls_certificate_info_t cert_info;
-  gnutls_certificate_type_t cert_type;
+  gnutls_certificate_type_t cert_type = GNUTLS_CRT_UNKNOWN;
 
   memset(&cert_info, 0, sizeof(cert_info));
   if (!g_context->setup_data.allow_sni_cn_mismatch &&

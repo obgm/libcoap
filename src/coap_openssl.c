@@ -2484,8 +2484,8 @@ no_match:
 
 static int
 tls_verify_call_back(int preverify_ok, X509_STORE_CTX *ctx) {
-  int index = SSL_get_ex_data_X509_STORE_CTX_idx();
-  SSL *ssl = index >= 0 ? X509_STORE_CTX_get_ex_data(ctx, index) : NULL;
+  int lindex = SSL_get_ex_data_X509_STORE_CTX_idx();
+  SSL *ssl = lindex >= 0 ? X509_STORE_CTX_get_ex_data(ctx, lindex) : NULL;
   coap_session_t *session = ssl ? SSL_get_app_data(ssl) : NULL;
   coap_openssl_context_t *context = (session && session->context) ?
                                     ((coap_openssl_context_t *)session->context->dtls_context) : NULL;
