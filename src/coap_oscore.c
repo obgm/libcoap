@@ -3594,6 +3594,25 @@ error:
   return NULL;
 }
 
+/*
+ * The key, nonce and tag lengths of the AEAD algorithm drive the lengths of
+ * the derived Sender Key, Recipient Key and Common IV.  Without them the
+ * derivation produces zero length keys and oscore_generate_nonce() reads
+ * past the end of the Common IV.
+ *
+ * Return 1 if the lengths are known, else 0.
+ */
+static int
+coap_oscore_check_alg_lengths(cose_alg_t alg) {
+  if (cose_key_len(alg) == 0 || cose_nonce_len(alg) == 0 ||
+      cose_tag_len(alg) == 0) {
+    coap_log_warn("COSE: Cipher Algorithm %d has no key, nonce or tag length\n",
+                  alg);
+    return 0;
+  }
+  return 1;
+}
+
 static oscore_ctx_t *
 coap_oscore_init(coap_context_t *c_context, coap_oscore_conf_t *oscore_conf) {
   oscore_ctx_t *osc_ctx = NULL;
@@ -3603,6 +3622,8 @@ coap_oscore_init(coap_context_t *c_context, coap_oscore_conf_t *oscore_conf) {
                   oscore_conf->aead_alg);
     goto error;
   }
+  if (!coap_oscore_check_alg_lengths(oscore_conf->aead_alg))
+    goto error;
   if (!coap_crypto_check_hkdf_alg(oscore_conf->hkdf_alg)) {
     coap_log_warn("COSE: HKDF Algorithm %d not supported\n",
                   oscore_conf->hkdf_alg);
@@ -3614,6 +3635,8 @@ coap_oscore_init(coap_context_t *c_context, coap_oscore_conf_t *oscore_conf) {
                   oscore_conf->alg_group_enc);
     goto error;
   }
+  if (!coap_oscore_check_alg_lengths(oscore_conf->alg_group_enc))
+    goto error;
   /* TODO Check other algs */
 #endif /* COAP_OSCORE_GROUP_SUPPORT */
 
