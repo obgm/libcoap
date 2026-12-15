@@ -3809,6 +3809,11 @@ coap_cancel(coap_context_t *context, const coap_queue_t *sent) {
     coap_cancel_all_messages(context, sent->session, &sent->pdu->actual_token);
     num_cancelled += coap_delete_observer(r, sent->session, &sent->pdu->actual_token);
   }
+#if COAP_OSCORE_SUPPORT
+  if (num_cancelled)
+    oscore_delete_association(sent->session,
+                              oscore_find_association(sent->session, &sent->pdu->actual_token));
+#endif /* COAP_OSCORE_SUPPORT */
 #endif /* COAP_SERVER_SUPPORT */
 
   return num_cancelled;
@@ -5408,6 +5413,10 @@ coap_dispatch_pdu(coap_context_t *context, coap_session_t *session,
           if (obs->pdu->mid == pdu->mid && obs->session == session) {
             /* Need to do this now as session may get de-referenced */
             coap_session_reference_lkd(session);
+#if COAP_OSCORE_SUPPORT
+            oscore_delete_association(session,
+                                      oscore_find_association(session, &obs->pdu->actual_token));
+#endif /* COAP_OSCORE_SUPPORT */
             coap_delete_observer(r, session, &obs->pdu->actual_token);
             coap_handle_nack(session, NULL, COAP_NACK_RST, pdu->mid);
             coap_session_release_lkd(session);
