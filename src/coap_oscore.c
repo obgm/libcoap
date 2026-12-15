@@ -1190,6 +1190,12 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
     case COAP_OPTION_RTAG:
     /* OSCORE does not get copied across */
     case COAP_OPTION_OSCORE:
+    /*
+     * RFC8613 4.1 makes an option that is unknown, or for which OSCORE
+     * processing is not defined, Class E, so an Outer instance of it is
+     * dropped here like any other 'E' option.
+     */
+    default:
       break;
     /* 'U' options included */
     case COAP_OPTION_URI_HOST:
@@ -1198,7 +1204,6 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
     case COAP_OPTION_EDHOC:
     case COAP_OPTION_PROXY_URI:
     case COAP_OPTION_PROXY_SCHEME:
-    default:
       if (!coap_add_option_internal(decrypt_pdu,
                                     opt_iter.number,
                                     coap_opt_length(opt),
