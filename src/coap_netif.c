@@ -253,6 +253,10 @@ coap_netif_strm_read(coap_session_t *session, uint8_t *data, size_t datalen) {
                    coap_session_str(session), coap_socket_strerror(), session->state);
     session->sock.flags |= COAP_SOCKET_READ_FAIL;
     errno = keep_errno;
+    if (errno == ECONNRESET) {
+      coap_netif_strm_close(session);
+      errno = keep_errno;
+    }
   }
   return bytes_read;
 }
@@ -273,6 +277,10 @@ coap_netif_strm_write(coap_session_t *session, const uint8_t *data,
                    coap_session_str(session), datalen,
                    coap_socket_strerror(), session->state);
     errno = keep_errno;
+    if (errno == ECONNRESET || errno == EPIPE) {
+      coap_netif_strm_close(session);
+      errno = keep_errno;
+    }
   } else {
     coap_ticks(&session->last_rx_tx);
     if (bytes_written == (ssize_t)datalen)
