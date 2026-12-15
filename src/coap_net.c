@@ -2399,8 +2399,7 @@ coap_send_internal(coap_session_t *session, coap_pdu_t *pdu, coap_pdu_t *request
 #if COAP_SERVER_SUPPORT
   if (session->last_resp_pdu != pdu &&
       request_pdu && COAP_PROTO_NOT_RELIABLE(session->proto) &&
-      COAP_PDU_IS_REQUEST(request_pdu) &&
-      COAP_PDU_IS_RESPONSE(pdu) && pdu->type == COAP_MESSAGE_ACK) {
+      COAP_PDU_IS_REQUEST(request_pdu) && pdu->type == COAP_MESSAGE_ACK) {
     coap_delete_pdu_lkd(session->last_resp_pdu);
     session->last_resp_pdu = pdu;
     coap_pdu_reference_lkd(session->last_resp_pdu);
