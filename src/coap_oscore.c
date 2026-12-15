@@ -2067,7 +2067,9 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
       association = no_replay ? NULL :
                     oscore_find_association(session, &pdu_token);
       if (association) {
-        association->is_observe = 1;
+        association->is_observe = coap_decode_var_bytes(coap_opt_value(opt),
+                                                        coap_opt_length(opt)) ==
+                                  COAP_OBSERVE_ESTABLISH;
         association = NULL;
       }
     /* Fall Through */
