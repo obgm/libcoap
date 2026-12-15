@@ -4018,7 +4018,7 @@ coap_crypto_read_pem_private_key(const char *filename,
 #if COAP_USE_PSA_CRYPTO
   C(mbedtls_pk_parse_keyfile(pk_ctx, filename, NULL));
 #elif defined(MBEDTLS_2_X_COMPAT)
-  C(mbedtls_pk_parse_keyfile(pk_ctx, filename, NULL);
+  C(mbedtls_pk_parse_keyfile(pk_ctx, filename, NULL));
 #else
   mbedtls_ctr_drbg_context ctr_drbg;
   mbedtls_entropy_context entropy;
