@@ -1160,6 +1160,115 @@ fail:
   coap_free_context(server_ctx);
 }
 
+static void
+t_oscore_observe_renew_token(void) {
+  static const char client_conf_data[] =
+      "master_secret,hex,\"0102030405060708090a0b0c0d0e0f10\"\n"
+      "master_salt,hex,\"9e7ca92223786340\"\n"
+      "sender_id,hex,\"\"\n"
+      "recipient_id,hex,\"01\"\n";
+  static const char server_conf_data[] =
+      "master_secret,hex,\"0102030405060708090a0b0c0d0e0f10\"\n"
+      "master_salt,hex,\"9e7ca92223786340\"\n"
+      "sender_id,hex,\"01\"\n"
+      "recipient_id,hex,\"\"\n";
+  static const uint8_t tokens[2][2] = { { 0x39, 0x74 }, { 0x39, 0x75 } };
+  const coap_str_const_t client_conf = { sizeof(client_conf_data)-1,
+                                         (const uint8_t *)client_conf_data
+                                       };
+  const coap_str_const_t server_conf = { sizeof(server_conf_data)-1,
+                                         (const uint8_t *)server_conf_data
+                                       };
+  coap_bin_const_t old_token = { sizeof(tokens[0]), tokens[0] };
+  coap_oscore_conf_t *oscore_conf;
+  coap_context_t *server_ctx = NULL;
+  coap_resource_t *resource;
+  coap_session_t *client = NULL;
+  coap_session_t *server = NULL;
+  coap_pdu_t *pdu = NULL;
+  coap_pdu_t *osc_pdu = NULL;
+  coap_pdu_t *plain_pdu = NULL;
+  int i;
+
+  oscore_conf = coap_new_oscore_conf(client_conf, NULL, NULL, 20);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(oscore_conf);
+  coap_context_oscore_server(ctx, oscore_conf);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(ctx->p_osc_ctx);
+
+  server_ctx = coap_new_context(NULL);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(server_ctx);
+  oscore_conf = coap_new_oscore_conf(server_conf, NULL, NULL, 100);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(oscore_conf);
+  coap_context_oscore_server(server_ctx, oscore_conf);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(server_ctx->p_osc_ctx);
+
+  resource = coap_resource_init(coap_make_str_const("obs"), 0);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(resource);
+  coap_resource_set_get_observable(resource, 1);
+  coap_add_resource(server_ctx, resource);
+
+  client = coap_malloc_type(COAP_SESSION, sizeof(coap_session_t));
+  FailIf_CU_ASSERT_PTR_NOT_NULL(client);
+  memset(client, 0, sizeof(coap_session_t));
+  client->context = ctx;
+  client->proto = COAP_PROTO_UDP;
+  client->type = COAP_SESSION_TYPE_CLIENT;
+  client->recipient_ctx = ctx->p_osc_ctx->recipient_chain;
+
+  server = coap_malloc_type(COAP_SESSION, sizeof(coap_session_t));
+  FailIf_CU_ASSERT_PTR_NOT_NULL(server);
+  memset(server, 0, sizeof(coap_session_t));
+  server->context = server_ctx;
+  server->proto = COAP_PROTO_UDP;
+  server->type = COAP_SESSION_TYPE_SERVER;
+  server->recipient_ctx = server_ctx->p_osc_ctx->recipient_chain;
+  server->recipient_ctx->initial_state = 0;
+
+  for (i = 0; i < 2; i++) {
+    coap_subscription_t *subscription = NULL;
+
+    pdu = coap_pdu_init(COAP_MESSAGE_CON, COAP_REQUEST_CODE_GET, 1 + i,
+                        COAP_DEFAULT_MTU);
+    FailIf_CU_ASSERT_PTR_NOT_NULL(pdu);
+    CU_ASSERT(coap_add_token(pdu, sizeof(tokens[i]), tokens[i]));
+    CU_ASSERT(coap_add_option(pdu, COAP_OPTION_OBSERVE, 0, NULL));
+    CU_ASSERT(coap_add_option(pdu, COAP_OPTION_URI_PATH, 3,
+                              (const uint8_t *)"obs"));
+    osc_pdu = coap_oscore_new_pdu_encrypted(client, pdu, NULL, 0);
+    FailIf_CU_ASSERT_PTR_NOT_NULL(osc_pdu);
+    coap_delete_pdu(pdu);
+    pdu = NULL;
+
+    coap_lock_lock(goto fail);
+    plain_pdu = coap_oscore_decrypt_pdu(server, osc_pdu);
+    if (plain_pdu)
+      subscription = coap_add_observer(resource, server,
+                                       &plain_pdu->actual_token, plain_pdu);
+    coap_lock_unlock();
+    FailIf_CU_ASSERT_PTR_NOT_NULL(subscription);
+    coap_delete_pdu(plain_pdu);
+    plain_pdu = NULL;
+    coap_delete_pdu(osc_pdu);
+    osc_pdu = NULL;
+  }
+
+  coap_lock_lock(goto fail);
+  CU_ASSERT_PTR_NULL(oscore_find_association(server, &old_token));
+  coap_delete_observers(server_ctx, server);
+  coap_lock_unlock();
+
+fail:
+  coap_delete_pdu(pdu);
+  coap_delete_pdu(osc_pdu);
+  coap_delete_pdu(plain_pdu);
+  oscore_delete_server_associations(client);
+  coap_free(client);
+  oscore_delete_server_associations(server);
+  coap_free(server);
+  oscore_free_contexts(ctx);
+  coap_free_context(server_ctx);
+}
+
 /************************************************************************
  ** OSCORE credential storage tests
  ************************************************************************/
@@ -2379,6 +2488,7 @@ t_init_oscore_tests(void) {
     OSCORE_TEST(t_oscore_c_8);
     OSCORE_TEST(t_oscore_c_8_2);
     OSCORE_TEST(t_oscore_observe_piv);
+    OSCORE_TEST(t_oscore_observe_renew_token);
     OSCORE_TEST(t_oscore_short_ciphertext_rollback);
 
     OSCORE_TEST(t_convert_1);

@@ -953,6 +953,10 @@ coap_add_observer(coap_resource_t *resource,
       s = coap_find_observer_cache_key(resource, session, cache_key);
       if (s) {
         /* Delete old entry with old token */
+#if COAP_OSCORE_SUPPORT
+        oscore_delete_association(session,
+                                  oscore_find_association(session, &s->pdu->actual_token));
+#endif /* COAP_OSCORE_SUPPORT */
         coap_delete_observer(resource, session, &s->pdu->actual_token);
         s = NULL;
       }
