@@ -2374,6 +2374,9 @@ main(int argc, char **argv) {
 
   /* Convert provided uri into CoAP options */
   if (use_abbrev) {
+    /* Expand Uri-Path-Abbrev again if the server returns 4.02 */
+    coap_upa_client_fallback(abbrev_mappings,
+                             sizeof(abbrev_mappings)/sizeof(abbrev_mappings[0]));
     if (!coap_uri_into_optlist_abbrev((proxy.host.length && !use_proxy_scheme) ?
                                       &proxy : &uri, !uri_host_option ?
                                       &dst : NULL,
