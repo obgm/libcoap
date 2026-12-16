@@ -1536,7 +1536,7 @@ coap_pdu_parse_opt(coap_pdu_t *pdu, coap_opt_filter_t *error_opts) {
            * range length or value is treated as an unrecognized elective
            * option and is silently dropped further down.
            */
-          coap_log_info("coap_pdu_parse: %d.%02d: offset %u ignoring "
+          coap_log_info("coap_pdu_parse: %d.%02d: offset %u removing "
                         "elective option %u with bad length %" PRIu32 " or value\n",
                         pdu->code >> 5, pdu->code & 0x1F,
                         (int)(opt_last - pdu->token - pdu->e_token_length), pdu->max_opt,
@@ -1624,6 +1624,10 @@ coap_pdu_parse_opt(coap_pdu_t *pdu, coap_opt_filter_t *error_opts) {
       coap_option_num_t number = 0;
       coap_option_num_t skip_delta = 0;
 
+      coap_log_debug("PDU before removing bad elective options\n");
+      coap_show_pdu(COAP_LOG_DEBUG, pdu);
+      coap_log_debug("PDU after removing bad elective options\n");
+      /* Actual PDU is reported later */
       while (rlen > 0 && *ropt != COAP_PAYLOAD_START) {
         coap_opt_t *cur = ropt;
         size_t optsize = next_option_safe(&ropt, &rlen, &number);
