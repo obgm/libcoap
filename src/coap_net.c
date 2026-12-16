@@ -2399,10 +2399,13 @@ coap_send_internal(coap_session_t *session, coap_pdu_t *pdu, coap_pdu_t *request
 #if COAP_SERVER_SUPPORT
   if (session->last_resp_pdu != pdu &&
       request_pdu && COAP_PROTO_NOT_RELIABLE(session->proto) &&
-      COAP_PDU_IS_REQUEST(request_pdu) && pdu->type == COAP_MESSAGE_ACK) {
+      COAP_PDU_IS_REQUEST(request_pdu) && (pdu->type == COAP_MESSAGE_ACK ||
+                                           pdu->type == COAP_MESSAGE_NON)) {
     coap_delete_pdu_lkd(session->last_resp_pdu);
     session->last_resp_pdu = pdu;
     coap_pdu_reference_lkd(session->last_resp_pdu);
+    if (pdu->type == COAP_MESSAGE_NON)
+      session->last_req_mid_non = request_pdu->mid;
   }
 #endif /* COAP_SERVER_SUPPORT */
 
@@ -3619,9 +3622,14 @@ coap_new_error_response(const coap_pdu_t *request, coap_pdu_code_t code,
          COAP_MESSAGE_ACK : COAP_MESSAGE_NON;
 
   /* Now create the response and fill with options and payload data. */
-  response = coap_pdu_init(type, code, request->mid,
-                           request->session ?
-                           coap_session_max_pdu_size_lkd(request->session) : 512);
+  if (request->type == COAP_MESSAGE_CON || !request->session) {
+    response = coap_pdu_init(type, code, request->mid,
+                             request->session ?
+                             coap_session_max_pdu_size_lkd(request->session) : 512);
+  } else {
+    response = coap_pdu_init(type, code, coap_new_message_id_lkd(request->session),
+                             coap_session_max_pdu_size_lkd(request->session));
+  }
   if (response) {
     /* copy token */
     if (request->actual_token.length &&
@@ -4759,7 +4767,7 @@ handle_response(coap_context_t *context, coap_session_t *session,
           coap_send_rst_lkd(session, rcvd);
         return;
       }
-    } else if (rcvd->type == COAP_MESSAGE_ACK) {
+    } else if (rcvd->type == COAP_MESSAGE_ACK || rcvd->type == COAP_MESSAGE_NON) {
       if (rcvd->mid == session->last_resp_mid) {
         /* Duplicate response */
         return;
@@ -5069,7 +5077,8 @@ coap_dispatch_pdu(coap_context_t *context, coap_session_t *session,
 #if COAP_SERVER_SUPPORT
   /* See if this a repeat request */
   if (COAP_PDU_IS_REQUEST(pdu) && session->last_resp_pdu &&
-      pdu->mid == session->last_resp_pdu->mid) {
+      pdu->mid == (pdu->type == COAP_MESSAGE_NON ? session->last_req_mid_non :
+                   session->last_resp_pdu->mid)) {
 #if COAP_OSCORE_SUPPORT
     uint8_t oscore_encryption = session->oscore_encryption;
 

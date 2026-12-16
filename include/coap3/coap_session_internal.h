@@ -288,6 +288,8 @@ struct coap_session_t {
   coap_addr_tuple_t cid_addr_info; /**< Address the last CID record came from */
   uint8_t cid_addr_pending;       /**< Set if cid_addr_info is to be used once
                                        the record is authenticated */
+  coap_mid_t last_req_mid_non;    /**< The last request mid that has been
+                                       been processed for a NON request*/
   coap_pdu_t *last_resp_pdu;      /**< Cached copy of last ACK response PDU */
 #endif /* COAP_SERVER_SUPPORT */
 #if COAP_CLIENT_SUPPORT
