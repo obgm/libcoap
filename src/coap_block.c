@@ -3062,7 +3062,8 @@ coap_handle_request_send_block(coap_session_t *session,
                      1 << (block.szx + 4), block.num, block.m);
     }
     if (block.bert == 0 && block.szx != lg_xmit->blk_size) {
-      if (block.szx < lg_xmit->blk_size && block.num == (uint32_t)(1 + lg_xmit->blk_size / block.szx)) {
+      if (block.szx < lg_xmit->blk_size &&
+          block.num == (uint32_t)(1u << (lg_xmit->blk_size - block.szx))) {
         /*
          * Recompute the block number of the previous packet given
          * the new block size from the second request.
