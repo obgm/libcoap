@@ -542,9 +542,9 @@ size_t
 oscore_prepare_sig_structure(uint8_t *sig_ptr,
                              size_t sig_size,
                              const uint8_t *e_aad_buffer,
-                             uint16_t e_aad_len,
+                             size_t e_aad_len,
                              const uint8_t *text,
-                             uint16_t text_len) {
+                             size_t text_len) {
   size_t sig_len = 0;
   size_t rem_size = sig_size;
   char countersig0[] = "CounterSignature0";

@@ -116,9 +116,9 @@ void oscore_populate_sign(cose_sign1_t *sign,
 size_t oscore_prepare_sig_structure(uint8_t *sigptr,
                                     size_t sig_size,
                                     const uint8_t *e_aad_buffer,
-                                    uint16_t e_aad_len,
+                                    size_t e_aad_len,
                                     const uint8_t *text,
-                                    uint16_t text_len);
+                                    size_t text_len);
 #endif /* COAP_OSCORE_GROUP_SUPPORT */
 
 /* Creates AAD, creates External AAD and serializes it into the complete AAD

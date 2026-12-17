@@ -2524,6 +2524,52 @@ t_cbor_large_value(void) {
   free(cbor);
 }
 
+#if COAP_OSCORE_GROUP_SUPPORT
+/*
+ * The Group OSCORE Countersignature0 structure has to cover the whole
+ * ciphertext.  A payload of 64 KiB or more must still be carried in full,
+ * otherwise the signature says nothing about the tail of the message.
+ */
+static void
+t_oscore_sig_structure_large(void) {
+  const size_t e_aad_len = 32;
+  const size_t text_len = 0x10000 + 100;
+  /* array(5), "CounterSignature0", 2 empty byte strings and the 2 byte
+   * string headers for the external AAD and the payload. */
+  const size_t overhead = 1 + 18 + 2 + 2 + 5;
+  const size_t sig_size = e_aad_len + text_len + 30;
+  uint8_t *e_aad = malloc(e_aad_len);
+  uint8_t *text = malloc(text_len);
+  uint8_t *sig = malloc(sig_size);
+  size_t sig_len;
+
+  CU_ASSERT_PTR_NOT_NULL(e_aad);
+  CU_ASSERT_PTR_NOT_NULL(text);
+  CU_ASSERT_PTR_NOT_NULL(sig);
+  if (e_aad == NULL || text == NULL || sig == NULL) {
+    free(e_aad);
+    free(text);
+    free(sig);
+    return;
+  }
+  memset(e_aad, 0xa5, e_aad_len);
+  memset(text, 0x5a, text_len);
+  memset(sig, 0, sig_size);
+
+  sig_len = oscore_prepare_sig_structure(sig, sig_size, e_aad, e_aad_len,
+                                         text, text_len);
+
+  CU_ASSERT(sig_len <= sig_size);
+  CU_ASSERT(sig_len == e_aad_len + text_len + overhead);
+  if (sig_len >= text_len) {
+    CU_ASSERT(memcmp(&sig[sig_len - text_len], text, text_len) == 0);
+  }
+  free(e_aad);
+  free(text);
+  free(sig);
+}
+#endif /* COAP_OSCORE_GROUP_SUPPORT */
+
 /*
  * Appendix B.2 CBOR wrapped kid_context must stay inside the caller's option
  * buffer.  option_buffer[offset] holds the length of the wrapped kid_context
@@ -3070,6 +3116,9 @@ t_init_oscore_tests(void) {
 
     OSCORE_TEST(t_cbor_large_container_count);
     OSCORE_TEST(t_cbor_large_value);
+#if COAP_OSCORE_GROUP_SUPPORT
+    OSCORE_TEST(t_oscore_sig_structure_large);
+#endif /* COAP_OSCORE_GROUP_SUPPORT */
 
     OSCORE_TEST(t_oscore_option_b_2_wrap);
     OSCORE_TEST(t_oscore_aead_alg_16_64_256);
