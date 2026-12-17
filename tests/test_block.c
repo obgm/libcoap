@@ -1588,95 +1588,123 @@ t_block2_updated_after_io_sample(void) {
 static void
 t_block2_late_size_change(void) {
   static uint8_t body[3000];
-  coap_context_t *sctx;
-  coap_session_t *ssession;
-  coap_resource_t *resource;
-  coap_address_t addr;
-  coap_pdu_t *request;
-  coap_pdu_t *response;
-  coap_block_b_t block;
-  uint8_t buf[4];
-  size_t len;
-  const uint8_t *data;
-  size_t offset;
-  size_t total;
+  /* Second request after a 1024-byte (SZX 6) first block: a smaller SZX
+   * is accepted only at the block number pointing exactly past the first
+   * block, num == 2^(6 - szx). SZX 0 used to divide by zero here. */
+  static const struct {
+    uint32_t num;
+    uint8_t szx;
+    int accept;
+  } cases[] = {
+    { 2, 5, 1 },  /* 512-byte blocks, offset 1024 */
+    { 4, 4, 1 },  /* 256-byte blocks, offset 1024 */
+    { 64, 0, 1 }, /* 16-byte blocks, offset 1024 */
+    { 1, 0, 0 },  /* not on the first-block boundary: refused */
+  };
+  size_t i;
 
-  memset(body, 'b', sizeof(body));
-  coap_address_init(&addr);
-  addr.size = sizeof(struct sockaddr_in6);
-  addr.addr.sin6.sin6_family = AF_INET6;
-  addr.addr.sin6.sin6_addr = in6addr_loopback;
-  addr.addr.sin6.sin6_port = htons(20004);
+  for (i = 0; i < sizeof(body); i++)
+    body[i] = (uint8_t)(i % 251);
 
-  sctx = coap_new_context(NULL);
-  ReturnIf_CU_ASSERT_PTR_NOT_NULL(sctx);
-  coap_context_set_block_mode(sctx, COAP_BLOCK_USE_LIBCOAP |
-                              COAP_BLOCK_SINGLE_BODY);
-  coap_context_set_max_block_size(sctx, 1024);
-  ssession = coap_new_client_session(sctx, NULL, &addr, COAP_PROTO_UDP);
-  CU_ASSERT_PTR_NOT_NULL(ssession);
-  if (!ssession) {
+  for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    coap_context_t *sctx;
+    coap_session_t *ssession;
+    coap_resource_t *resource;
+    coap_address_t addr;
+    coap_pdu_t *request;
+    coap_pdu_t *response;
+    coap_block_b_t block;
+    uint8_t buf[4];
+    size_t len;
+    const uint8_t *data;
+    size_t offset;
+    size_t total;
+
+    coap_address_init(&addr);
+    addr.size = sizeof(struct sockaddr_in6);
+    addr.addr.sin6.sin6_family = AF_INET6;
+    addr.addr.sin6.sin6_addr = in6addr_loopback;
+    addr.addr.sin6.sin6_port = htons(20004);
+
+    sctx = coap_new_context(NULL);
+    ReturnIf_CU_ASSERT_PTR_NOT_NULL(sctx);
+    coap_context_set_block_mode(sctx, COAP_BLOCK_USE_LIBCOAP |
+                                COAP_BLOCK_SINGLE_BODY);
+    coap_context_set_max_block_size(sctx, 1024);
+    ssession = coap_new_client_session(sctx, NULL, &addr, COAP_PROTO_UDP);
+    CU_ASSERT_PTR_NOT_NULL(ssession);
+    if (!ssession) {
+      coap_free_context(sctx);
+      return;
+    }
+
+    coap_lock_lock(return);
+    resource = coap_resource_init(coap_make_str_const("z"), 0);
+    CU_ASSERT_PTR_NOT_NULL(resource);
+    if (resource) {
+      coap_add_resource_lkd(sctx, resource);
+
+      /* Establish a 1024-byte block transfer without a Block2 request. */
+      request = coap_pdu_init(COAP_MESSAGE_CON, COAP_REQUEST_CODE_GET,
+                              coap_new_message_id_lkd(ssession), 256);
+      CU_ASSERT_PTR_NOT_NULL(request);
+      if (request) {
+        coap_add_option(request, COAP_OPTION_URI_PATH, 1,
+                        (const uint8_t *)"z");
+        response = coap_pdu_init(COAP_MESSAGE_ACK, 0, 0, 1500);
+        CU_ASSERT_PTR_NOT_NULL(response);
+        if (response) {
+          response->code = COAP_RESPONSE_CODE(205);
+          CU_ASSERT(coap_add_data_large_response_lkd(resource, ssession, request,
+                                                     response, NULL,
+                                                     COAP_MEDIATYPE_TEXT_PLAIN,
+                                                     -1, 0, sizeof(body), body,
+                                                     NULL, NULL) == 1);
+        }
+        coap_delete_pdu_lkd(request);
+        coap_delete_pdu_lkd(response);
+      }
+
+      /* Request the block after the first one at the smaller size. */
+      request = coap_pdu_init(COAP_MESSAGE_CON, COAP_REQUEST_CODE_GET,
+                              coap_new_message_id_lkd(ssession), 256);
+      CU_ASSERT_PTR_NOT_NULL(request);
+      if (request) {
+        coap_add_option(request, COAP_OPTION_URI_PATH, 1,
+                        (const uint8_t *)"z");
+        coap_add_option(request, COAP_OPTION_BLOCK2,
+                        coap_encode_var_safe(buf, sizeof(buf),
+                                             (cases[i].num << 4) | cases[i].szx),
+                        buf);
+        response = coap_pdu_init(COAP_MESSAGE_ACK, 0, 0, 1500);
+        CU_ASSERT_PTR_NOT_NULL(response);
+        if (response) {
+          CU_ASSERT(coap_handle_request_send_block(ssession, request, response,
+                                                   resource, NULL) == 1);
+          if (cases[i].accept) {
+            CU_ASSERT(response->code == COAP_RESPONSE_CODE(205));
+            CU_ASSERT(coap_get_block_b(ssession, response, COAP_OPTION_BLOCK2,
+                                       &block) == 1);
+            CU_ASSERT(block.num == cases[i].num);
+            CU_ASSERT(block.szx == cases[i].szx);
+            CU_ASSERT(coap_get_data_large(response, &len, &data, &offset,
+                                          &total) == 1);
+            CU_ASSERT(len == (size_t)1 << (cases[i].szx + 4));
+            /* Payload starts at offset 1024 in the body. */
+            CU_ASSERT(data[0] == body[1024]);
+          } else {
+            CU_ASSERT(response->code == COAP_RESPONSE_CODE(400));
+          }
+        }
+        coap_delete_pdu_lkd(request);
+        coap_delete_pdu_lkd(response);
+      }
+    }
+    coap_lock_unlock();
+
+    coap_session_release(ssession);
     coap_free_context(sctx);
-    return;
   }
-
-  coap_lock_lock(return);
-  resource = coap_resource_init(coap_make_str_const("z"), 0);
-  CU_ASSERT_PTR_NOT_NULL(resource);
-  if (resource) {
-    coap_add_resource_lkd(sctx, resource);
-
-    /* Establish a 1024-byte block transfer without a Block2 request. */
-    request = coap_pdu_init(COAP_MESSAGE_CON, COAP_REQUEST_CODE_GET,
-                            coap_new_message_id_lkd(ssession), 256);
-    CU_ASSERT_PTR_NOT_NULL(request);
-    if (request) {
-      coap_add_option(request, COAP_OPTION_URI_PATH, 1,
-                      (const uint8_t *)"z");
-      response = coap_pdu_init(COAP_MESSAGE_ACK, 0, 0, 1500);
-      CU_ASSERT_PTR_NOT_NULL(response);
-      if (response) {
-        response->code = COAP_RESPONSE_CODE(205);
-        CU_ASSERT(coap_add_data_large_response_lkd(resource, ssession, request,
-                                                   response, NULL,
-                                                   COAP_MEDIATYPE_TEXT_PLAIN,
-                                                   -1, 0, sizeof(body), body,
-                                                   NULL, NULL) == 1);
-      }
-      coap_delete_pdu_lkd(request);
-      coap_delete_pdu_lkd(response);
-    }
-
-    /* Request block 2 using 512-byte blocks. */
-    request = coap_pdu_init(COAP_MESSAGE_CON, COAP_REQUEST_CODE_GET,
-                            coap_new_message_id_lkd(ssession), 256);
-    CU_ASSERT_PTR_NOT_NULL(request);
-    if (request) {
-      coap_add_option(request, COAP_OPTION_URI_PATH, 1,
-                      (const uint8_t *)"z");
-      coap_add_option(request, COAP_OPTION_BLOCK2,
-                      coap_encode_var_safe(buf, sizeof(buf), (2 << 4) | 4),
-                      buf);
-      response = coap_pdu_init(COAP_MESSAGE_ACK, 0, 0, 1500);
-      CU_ASSERT_PTR_NOT_NULL(response);
-      if (response) {
-        CU_ASSERT(coap_handle_request_send_block(ssession, request, response,
-                                                 resource, NULL) == 1);
-        CU_ASSERT(response->code == COAP_RESPONSE_CODE(205));
-        CU_ASSERT(coap_get_block_b(ssession, response, COAP_OPTION_BLOCK2,
-                                   &block) == 1);
-        CU_ASSERT(block.num == 2);
-        CU_ASSERT(block.szx == 4);
-        CU_ASSERT(coap_get_data_large(response, &len, &data, &offset, &total) == 1);
-      }
-      coap_delete_pdu_lkd(request);
-      coap_delete_pdu_lkd(response);
-    }
-  }
-  coap_lock_unlock();
-
-  coap_session_release(ssession);
-  coap_free_context(sctx);
 }
 
 static void
