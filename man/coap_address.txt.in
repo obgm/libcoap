@@ -26,7 +26,10 @@ coap_address_set_unix_domain,
 coap_host_is_unix_domain,
 coap_is_bcast,
 coap_is_mcast,
-coap_is_af_unix
+coap_is_af_unix,
+coap_address_set_no_socket,
+coap_address_get_no_socket_id,
+coap_is_af_no_socket
 - Work with CoAP Socket Address Types
 
 SYNOPSIS
@@ -69,6 +72,12 @@ const uint8_t *_host_, size_t _host_len_);*
 *int coap_is_mcast(const coap_address_t *_addr_);*
 
 *int coap_is_af_unix(const coap_address_t *_addr_);*
+
+*int coap_address_set_no_socket(coap_address_t *_addr_, uint32_t _id_);*
+
+*uint32_t coap_address_get_no_socket_id(const coap_address_t *_addr_);*
+
+*int coap_is_af_no_socket(const coap_address_t *_addr_);*
 
 For specific (D)TLS library support, link with
 *-lcoap-@LIBCOAP_API_VERSION@-notls*, *-lcoap-@LIBCOAP_API_VERSION@-gnutls*,
@@ -245,6 +254,25 @@ address.
 
 The *coap_is_mcast*() function checks whether _addr_ is of the type AF_UNIX.
 
+*Function: coap_address_set_no_socket()*
+
+The *coap_address_set_no_socket*() function initializes _addr_ as an
+address of the type AF_NO_SOCKET, an address family known only to libcoap,
+for a link whose bytes the application carries rather than a socket (see
+*coap_no_socket*(3)). _id_ is the application's identifier for the link. Two
+AF_NO_SOCKET addresses are equal if their identifiers are. They print as
+"no-socket[_id_]", with _id_ in hexadecimal.
+
+*Function: coap_address_get_no_socket_id()*
+
+The *coap_address_get_no_socket_id*() function returns the application's
+identifier of the AF_NO_SOCKET address _addr_.
+
+*Function: coap_is_af_no_socket()*
+
+The *coap_is_af_no_socket*() function checks whether _addr_ is of the type
+AF_NO_SOCKET.
+
 RETURN VALUES
 -------------
 *coap_address_equals*() returns 1 if the addresses are equal or 0 if not.
@@ -266,6 +294,15 @@ used for session setup or NULL if there is a failure.
 *coap_is_bcast*() returns 1 if address is broadcast or 0 if not.
 
 *coap_is_af_unix*() returns 1 if address is of type AF_UNIX or 0 if not.
+
+*coap_address_set_no_socket*() returns 1 on success or 0 on failure (no
+AF_NO_SOCKET support).
+
+*coap_address_get_no_socket_id*() returns the identifier, or 0 if _addr_ is
+not of type AF_NO_SOCKET.
+
+*coap_is_af_no_socket*() returns 1 if address is of type AF_NO_SOCKET or 0 if
+not.
 
 EXAMPLES
 --------
@@ -293,7 +330,8 @@ get_address(coap_uri_t *uri, coap_address_t *dst) {
 
 SEE ALSO
 --------
-*coap_endpoint_client*(3), *coap_endpoint_server*(3) and *coap_uri*(3)
+*coap_endpoint_client*(3), *coap_endpoint_server*(3), *coap_no_socket*(3)
+and *coap_uri*(3)
 
 FURTHER INFORMATION
 -------------------

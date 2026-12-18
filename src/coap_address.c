@@ -152,6 +152,10 @@ coap_address_equals(const coap_address_t *a, const coap_address_t *b) {
     return memcmp(&a->addr.cun.sun_path, &b->addr.cun.sun_path,
                   sizeof(a->addr.cun.sun_path)) == 0;
 #endif /* COAP_AF_UNIX_SUPPORT */
+#if COAP_AF_NO_SOCKET_SUPPORT
+  case AF_NO_SOCKET:
+    return a->addr.ns.ns_id == b->addr.ns.ns_id;
+#endif /* COAP_AF_NO_SOCKET_SUPPORT */
   default: /* fall through and signal error */
     ;
   }
@@ -471,6 +475,43 @@ coap_address_set_llc(coap_address_t *addr,
 
   return 0;
 #endif /* ! COAP_AF_LLC_SUPPORT */
+}
+
+int
+coap_address_set_no_socket(coap_address_t *addr, uint32_t id) {
+#if COAP_AF_NO_SOCKET_SUPPORT
+  coap_address_init(addr);
+  addr->size = sizeof(addr->addr.ns);
+  /* Set through sa, as some platforms have sa_len ahead of sa_family */
+  addr->addr.sa.sa_family = AF_NO_SOCKET;
+  addr->addr.ns.ns_id = id;
+  return 1;
+#else /* ! COAP_AF_NO_SOCKET_SUPPORT */
+  (void)addr;
+  (void)id;
+  return 0;
+#endif /* ! COAP_AF_NO_SOCKET_SUPPORT */
+}
+
+uint32_t
+coap_address_get_no_socket_id(const coap_address_t *addr) {
+#if COAP_AF_NO_SOCKET_SUPPORT
+  if (coap_is_af_no_socket(addr))
+    return addr->addr.ns.ns_id;
+#else /* ! COAP_AF_NO_SOCKET_SUPPORT */
+  (void)addr;
+#endif /* ! COAP_AF_NO_SOCKET_SUPPORT */
+  return 0;
+}
+
+int
+coap_is_af_no_socket(const coap_address_t *a) {
+#if COAP_AF_NO_SOCKET_SUPPORT
+  return a && a->addr.sa.sa_family == AF_NO_SOCKET;
+#else /* ! COAP_AF_NO_SOCKET_SUPPORT */
+  (void)a;
+  return 0;
+#endif /* ! COAP_AF_NO_SOCKET_SUPPORT */
 }
 
 static void

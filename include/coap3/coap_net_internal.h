@@ -87,6 +87,10 @@ struct coap_context_t {
 #if COAP_CLIENT_SUPPORT
   coap_session_t *sessions;       /**< client sessions */
 #endif /* COAP_CLIENT_SUPPORT */
+#if COAP_AF_NO_SOCKET_SUPPORT
+  coap_no_socket_ops_t no_socket_ops; /**< Application's AF_NO_SOCKET
+                                           handlers */
+#endif /* COAP_AF_NO_SOCKET_SUPPORT */
 
 #ifdef WITH_CONTIKI
   struct uip_udp_conn *conn;      /**< uIP connection object */
@@ -807,6 +811,56 @@ void coap_io_do_io_lkd(coap_context_t *ctx, coap_tick_t now);
  */
 void coap_io_do_epoll_lkd(coap_context_t *ctx, struct epoll_event *events,
                           size_t nevents);
+
+/**
+ * Passes what the application received on an AF_NO_SOCKET link to libcoap.
+ * See coap_no_socket_received().
+ *
+ * Note: This function must be called in the locked state.
+ *
+ * @param context The CoAP context.
+ * @param local   The local AF_NO_SOCKET address, or NULL for a client
+ *                session.
+ * @param remote  The peer's AF_NO_SOCKET address.
+ * @param data    The received bytes.
+ * @param datalen The number of bytes in @p data.
+ *
+ * @return @c 1 if the bytes were taken, else @c 0.
+ */
+int coap_no_socket_received_lkd(coap_context_t *context,
+                                const coap_address_t *local,
+                                const coap_address_t *remote,
+                                const uint8_t *data, size_t datalen);
+
+/**
+ * Tells libcoap that an AF_NO_SOCKET link can take more bytes, or is open.
+ * See coap_no_socket_writable().
+ *
+ * Note: This function must be called in the locked state.
+ *
+ * @param context The CoAP context.
+ * @param local   The local AF_NO_SOCKET address, or NULL for a client
+ *                session.
+ * @param remote  The peer's AF_NO_SOCKET address.
+ */
+void coap_no_socket_writable_lkd(coap_context_t *context,
+                                 const coap_address_t *local,
+                                 const coap_address_t *remote);
+
+/**
+ * Tells libcoap that an AF_NO_SOCKET link has gone. See
+ * coap_no_socket_closed().
+ *
+ * Note: This function must be called in the locked state.
+ *
+ * @param context The CoAP context.
+ * @param local   The local AF_NO_SOCKET address, or NULL for a client
+ *                session.
+ * @param remote  The peer's AF_NO_SOCKET address.
+ */
+void coap_no_socket_closed_lkd(coap_context_t *context,
+                               const coap_address_t *local,
+                               const coap_address_t *remote);
 
 /**
  * Check to see if there is any i/o pending for the @p context.

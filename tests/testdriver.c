@@ -21,6 +21,7 @@
 #include "test_pdu.h"
 #include "test_proxy.h"
 #include "test_error_response.h"
+#include "test_no_socket.h"
 #include "test_session.h"
 #include "test_sendqueue.h"
 #include "test_wellknown.h"
@@ -54,6 +55,7 @@ main(int argc COAP_UNUSED, char **argv COAP_UNUSED) {
 #endif /* COAP_CLIENT_SUPPORT */
 #if COAP_SERVER_SUPPORT && COAP_CLIENT_SUPPORT
   t_init_wellknown_tests();
+  t_init_no_socket_tests();
 #endif /* COAP_SERVER_SUPPORT && COAP_CLIENT_SUPPORT */
   t_init_tls_tests();
 #if COAP_OSCORE_SUPPORT && COAP_SERVER_SUPPORT

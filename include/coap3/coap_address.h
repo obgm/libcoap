@@ -190,6 +190,23 @@ struct coap_sockaddr_un {
   char sun_path[COAP_UNIX_PATH_MAX];   /* pathname max 26 with NUL byte */
 };
 
+#if COAP_AF_NO_SOCKET_SUPPORT
+#ifndef AF_NO_SOCKET
+/**
+ * An address family known only to libcoap: the session or endpoint has no
+ * socket, and its bytes are carried by the application (see
+ * coap_context_set_no_socket_ops()). It is outside the range any socket
+ * library uses, and fits in an 8 bit sa_family_t.
+ */
+#define AF_NO_SOCKET 0xfe
+#endif /* AF_NO_SOCKET */
+
+struct coap_sockaddr_no_socket {
+  sa_family_t ns_family; /* AF_NO_SOCKET */
+  uint32_t ns_id;        /* The application's identifier for the link */
+};
+#endif /* COAP_AF_NO_SOCKET_SUPPORT */
+
 /** Multi-purpose address abstraction */
 struct coap_address_t {
   socklen_t size;           /**< size of addr */
@@ -201,6 +218,9 @@ struct coap_address_t {
 #if COAP_AF_LLC_SUPPORT
     struct sockaddr_llc     llc;
 #endif /* COAP_AF_LLC_SUPPORT */
+#if COAP_AF_NO_SOCKET_SUPPORT
+    struct coap_sockaddr_no_socket ns; /* CoAP special, no socket */
+#endif /* COAP_AF_NO_SOCKET_SUPPORT */
   } addr;
 };
 
@@ -319,6 +339,36 @@ void coap_address_init(coap_address_t *addr);
  */
 int coap_address_set_unix_domain(coap_address_t *addr,
                                  const uint8_t *host, size_t host_len);
+
+/**
+ * Sets @p addr to an AF_NO_SOCKET address: one whose bytes are carried by
+ * the application rather than by a socket (see
+ * coap_context_set_no_socket_ops()). All other fields are cleared.
+ *
+ * @param addr coap_address_t to update.
+ * @param id   The application's identifier for the link (for example a
+ *             connection handle). Two AF_NO_SOCKET addresses are equal if
+ *             their identifiers are.
+ *
+ * @return @c 1 success, @c 0 failure (AF_NO_SOCKET is not supported).
+ */
+int coap_address_set_no_socket(coap_address_t *addr, uint32_t id);
+
+/**
+ * Returns the application's identifier of an AF_NO_SOCKET address, as given
+ * to coap_address_set_no_socket().
+ *
+ * @param addr The address.
+ *
+ * @return The identifier, or @c 0 if @p addr is not an AF_NO_SOCKET address.
+ */
+uint32_t coap_address_get_no_socket_id(const coap_address_t *addr);
+
+/**
+ * Checks if given address @p a denotes an AF_NO_SOCKET address. This function
+ * returns @c 1 if @p a is of type AF_NO_SOCKET, @c 0 otherwise.
+ */
+int coap_is_af_no_socket(const coap_address_t *a);
 
 /**
  * Copy the parsed LLC host into @p addr, setting other fields as appropriate.

@@ -17,6 +17,9 @@
 #ifndef COAP_DEFINES_H_
 #define COAP_DEFINES_H_
 
+/* Define to 1 to build with AF_NO_SOCKET support. */
+#cmakedefine COAP_AF_NO_SOCKET_SUPPORT @COAP_AF_NO_SOCKET_SUPPORT@
+
 /* Define to 1 to build with LLC socket support. */
 #cmakedefine COAP_AF_LLC_SUPPORT @COAP_AF_LLC_SUPPORT@
 
