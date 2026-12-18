@@ -104,7 +104,19 @@
 /** creates a Qx.FRAC_BITS from session's 'ack_timeout' */
 #define ACK_TIMEOUT Q(FRAC_BITS, session->ack_timeout)
 
+/* Set from signal handlers, possibly on several threads at once. On GCC and
+ * Clang use atomic accesses so ThreadSanitizer does not report the writes as
+ * a data race; other compilers keep the plain volatile flag. */
 static volatile sig_atomic_t send_recv_terminate = 0;
+#if defined(__GNUC__) || defined(__clang__)
+#define COAP_TERMINATE_STORE(v) \
+  __atomic_store_n(&send_recv_terminate, (v), __ATOMIC_RELAXED)
+#define COAP_TERMINATE_LOAD() \
+  __atomic_load_n(&send_recv_terminate, __ATOMIC_RELAXED)
+#else /* ! __GNUC__ && ! __clang__ */
+#define COAP_TERMINATE_STORE(v) (send_recv_terminate = (v))
+#define COAP_TERMINATE_LOAD() (send_recv_terminate)
+#endif /* __GNUC__ || __clang__ */
 
 COAP_STATIC_INLINE coap_queue_t *
 coap_malloc_node(void) {
@@ -2284,7 +2296,7 @@ coap_send_internal(coap_session_t *session, coap_pdu_t *pdu, coap_pdu_t *request
       while (1) {
         uint32_t timeout_ms;
 
-        if (send_recv_terminate || session->disconnect_pending) {
+        if (COAP_TERMINATE_LOAD() || session->disconnect_pending) {
           goto error;
         }
 
@@ -2456,7 +2468,7 @@ error:
 
 void
 coap_send_recv_terminate(void) {
-  send_recv_terminate = 1;
+  COAP_TERMINATE_STORE(1);
 }
 
 COAP_API int
@@ -2529,7 +2541,7 @@ coap_send_recv_lkd(coap_session_t *session, coap_pdu_t *request_pdu,
 
   /* Wait for the response to come in */
   while (rem_timeout > 0 && session->doing_send_recv && !session->resp_pdu) {
-    if (send_recv_terminate) {
+    if (COAP_TERMINATE_LOAD()) {
       ret = -6;
       goto fail;
     }
@@ -5900,7 +5912,7 @@ coap_startup(void) {
   resource_uri_wellknown.flags = COAP_RESOURCE_FLAGS_HAS_MCAST_SUPPORT;
   resource_uri_wellknown.uri_path = &well_known;
 #endif /* COAP_SERVER_SUPPORT */
-  send_recv_terminate = 0;
+  COAP_TERMINATE_STORE(0);
   coap_prng_lkd(&coap_unique_id, sizeof(coap_unique_id));
 }
 
