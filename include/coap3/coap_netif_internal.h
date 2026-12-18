@@ -206,6 +206,79 @@ ssize_t coap_netif_strm_write(coap_session_t *session,
  */
 void coap_netif_strm_close(coap_session_t *session);
 
+#if COAP_AF_NO_SOCKET_SUPPORT
+/**
+ * Replaces the Netif functions in a protocol's layer table (copied into
+ * session->sock.lfunc or endpoint->sock.lfunc) with the ones that pass the
+ * bytes to and from the application (AF_NO_SOCKET). Whichever layer (SESSION,
+ * WS or TLS) is the lowest for the protocol gets them.
+ *
+ * @param lfunc The layer table to update.
+ */
+void coap_netif_no_socket_lfunc(coap_layer_func_t lfunc[COAP_LAYER_LAST]);
+
+/**
+ * Layer function interface for writing a datagram through the application's
+ * coap_no_socket_ops_t write handler.
+ *
+ * @param session          Session to send data on.
+ * @param data             The data to send.
+ * @param datalen          The actual length of @p data.
+ *
+ * @return                 The number of bytes written, 0 if none, or -1 on
+ *                         error.
+ */
+ssize_t coap_netif_no_socket_dgrm_write(coap_session_t *session,
+                                        const uint8_t *data, size_t datalen);
+
+/**
+ * Layer function interface for closing the application's link for a datagram
+ * session, calling its coap_no_socket_ops_t close handler.
+ *
+ * @param session  Session to do the close on.
+ */
+void coap_netif_no_socket_dgrm_close(coap_session_t *session);
+
+#if !COAP_DISABLE_TCP
+/**
+ * Layer function interface for reading from the application's stream. Copies
+ * bytes handed to coap_no_socket_received() that have not yet been read.
+ *
+ * @param session          Session to receive data on.
+ * @param data             The data to receive.
+ * @param datalen          The maximum length of @p data.
+ *
+ * @return                 >=0 Number of bytes read.
+ */
+ssize_t coap_netif_no_socket_strm_read(coap_session_t *session, uint8_t *data,
+                                       size_t datalen);
+
+/**
+ * Layer function interface for writing to the application's stream through
+ * its coap_no_socket_ops_t write handler. The number of bytes written may be
+ * less than datalen, in which case COAP_SOCKET_WANT_WRITE is set until
+ * coap_no_socket_writable() is called.
+ *
+ * @param session          Session to send data on.
+ * @param data             The data to send.
+ * @param datalen          The actual length of @p data.
+ *
+ * @return                 The number of bytes written on success, or a value
+ *                         less than zero on error.
+ */
+ssize_t coap_netif_no_socket_strm_write(coap_session_t *session,
+                                        const uint8_t *data, size_t datalen);
+
+/**
+ * Layer function interface for closing the application's stream, calling its
+ * coap_no_socket_ops_t close handler once.
+ *
+ * @param session  Session to do the close on.
+ */
+void coap_netif_no_socket_strm_close(coap_session_t *session);
+#endif /* !COAP_DISABLE_TCP */
+#endif /* COAP_AF_NO_SOCKET_SUPPORT */
+
 /**
  * Layer function interface for Netif close for a endpoint.
  *

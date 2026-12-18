@@ -349,6 +349,11 @@ coap_io_prepare_io_lkd(coap_context_t *ctx,
   coap_lock_check_locked();
   *num_sockets = 0;
 
+#if COAP_AF_NO_SOCKET_SUPPORT && !COAP_DISABLE_TCP
+  /* Read what AF_NO_SOCKET streams were passed while they were in use */
+  coap_no_socket_drain(ctx);
+#endif /* COAP_AF_NO_SOCKET_SUPPORT && !COAP_DISABLE_TCP */
+
 #if COAP_SERVER_SUPPORT
   /* Check to see if we need to send off any Observe requests */
   coap_check_notify_lkd(ctx);
@@ -481,7 +486,8 @@ coap_io_prepare_io_lkd(coap_context_t *ctx,
         }
 #if !defined(COAP_EPOLL_SUPPORT) && !defined(WITH_LWIP) && !defined(RIOT_VERSION)
         if (s->sock.flags & (COAP_SOCKET_WANT_READ|COAP_SOCKET_WANT_WRITE)) {
-          if (*num_sockets < max_sockets && !(s->sock.flags & COAP_SOCKET_SLAVE))
+          if (*num_sockets < max_sockets && !(s->sock.flags & COAP_SOCKET_SLAVE) &&
+              !COAP_SESSION_IS_NO_SOCKET(s))
             sockets[(*num_sockets)++] = &s->sock;
         }
 #endif /* ! COAP_EPOLL_SUPPORT && ! WITH_LWIP && ! RIOT_VERSION */
@@ -751,7 +757,8 @@ release_1:
         (s->sock.flags & (COAP_SOCKET_WANT_READ |
                           COAP_SOCKET_WANT_WRITE |
                           COAP_SOCKET_WANT_CONNECT))) {
-      if (*num_sockets < max_sockets && !(s->sock.flags & COAP_SOCKET_SLAVE))
+      if (*num_sockets < max_sockets && !(s->sock.flags & COAP_SOCKET_SLAVE) &&
+          !COAP_SESSION_IS_NO_SOCKET(s))
         sockets[(*num_sockets)++] = &s->sock;
     }
 #endif /* ! COAP_EPOLL_SUPPORT && ! WITH_LWIP && ! RIOT_VERSION */
@@ -762,6 +769,15 @@ release_2:
     coap_session_unhold_lkd(s);
   }
 #endif /* COAP_CLIENT_SUPPORT */
+
+#if COAP_AF_NO_SOCKET_SUPPORT && !COAP_DISABLE_TCP
+  /*
+   * Bytes passed to an AF_NO_SOCKET stream while the work above had it in
+   * use are read now; if a session is still in use, come back at once.
+   */
+  if (coap_no_socket_drain(ctx))
+    timeout = 1;
+#endif /* COAP_AF_NO_SOCKET_SUPPORT && !COAP_DISABLE_TCP */
 
   return (unsigned int)(((uint64_t)timeout * 1000 + COAP_TICKS_PER_SECOND - 1) /
                         COAP_TICKS_PER_SECOND);
@@ -845,6 +861,8 @@ coap_io_get_fds_lkd(coap_context_t *ctx,
         return 0;
     }
     SESSIONS_ITER_EP_SAFE(ep->sessions, s, rtmp, t_addr_hash) {
+      if (COAP_SESSION_IS_NO_SOCKET(s))
+        continue;
       if (s->sock.flags & (COAP_SOCKET_WANT_READ | COAP_SOCKET_WANT_ACCEPT)) {
         if (!coap_add_fd(s->sock.fd, read_fds, have_read_fds, max_read_fds))
           return 0;
@@ -859,6 +877,8 @@ coap_io_get_fds_lkd(coap_context_t *ctx,
 
 #if COAP_CLIENT_SUPPORT
   SESSIONS_ITER_CL_SAFE(ctx->sessions, s, rtmp) {
+    if (COAP_SESSION_IS_NO_SOCKET(s))
+      continue;
     if (s->sock.flags & (COAP_SOCKET_WANT_READ | COAP_SOCKET_WANT_ACCEPT)) {
       if (!coap_add_fd(s->sock.fd, read_fds, have_read_fds, max_read_fds))
         return 0;

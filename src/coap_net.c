@@ -760,6 +760,35 @@ coap_af_unix_is_supported(void) {
 #endif /* ! COAP_AF_UNIX_SUPPORT */
 }
 
+int
+coap_af_no_socket_is_supported(void) {
+#if COAP_AF_NO_SOCKET_SUPPORT
+  return 1;
+#else /* ! COAP_AF_NO_SOCKET_SUPPORT */
+  return 0;
+#endif /* ! COAP_AF_NO_SOCKET_SUPPORT */
+}
+
+COAP_API int
+coap_context_set_no_socket_ops(coap_context_t *context,
+                               const coap_no_socket_ops_t *ops) {
+#if COAP_AF_NO_SOCKET_SUPPORT
+  if (!context || !ops || !ops->write) {
+    coap_log_warn("coap_context_set_no_socket_ops: context and ops->write must be defined\n");
+    return 0;
+  }
+  coap_lock_lock(return 0);
+  context->no_socket_ops = *ops;
+  coap_lock_unlock();
+  return 1;
+#else /* ! COAP_AF_NO_SOCKET_SUPPORT */
+  (void)context;
+  (void)ops;
+  coap_log_warn("coap_context_set_no_socket_ops: AF_NO_SOCKET not supported\n");
+  return 0;
+#endif /* ! COAP_AF_NO_SOCKET_SUPPORT */
+}
+
 COAP_API void
 coap_context_set_app_data(coap_context_t *context, void *app_data) {
   assert(context);
@@ -3077,6 +3106,505 @@ coap_accept_endpoint(coap_context_t *ctx, coap_endpoint_t *endpoint,
 }
 #endif /* !COAP_DISABLE_TCP */
 #endif /* COAP_SERVER_SUPPORT */
+
+#if COAP_AF_NO_SOCKET_SUPPORT
+/*
+ * AF_NO_SOCKET: the application carries the bytes of these sessions and
+ * endpoints, and passes in what it receives, as a socket would be read.
+ */
+
+/*
+ * Finds the AF_NO_SOCKET session for @p local and @p remote: a client
+ * session, or a session from @p remote on the endpoint whose listen address
+ * is @p local. *ep_found is set to that endpoint, whether or not the session
+ * exists yet.
+ */
+static coap_session_t *
+coap_no_socket_find(coap_context_t *ctx, const coap_address_t *local,
+                    const coap_address_t *remote, coap_endpoint_t **ep_found) {
+  coap_session_t *s, *rtmp;
+
+  *ep_found = NULL;
+  if (!coap_is_af_no_socket(remote) ||
+      (local && !coap_is_af_no_socket(local)))
+    return NULL;
+#if COAP_CLIENT_SUPPORT
+  SESSIONS_ITER(ctx->sessions, s, rtmp) {
+    if (COAP_SESSION_IS_NO_SOCKET(s) &&
+        coap_address_equals(&s->addr_info.remote, remote) &&
+        (!local || coap_address_equals(&s->addr_info.local, local)))
+      return s;
+  }
+#endif /* COAP_CLIENT_SUPPORT */
+#if COAP_SERVER_SUPPORT
+  if (local) {
+    coap_endpoint_t *ep;
+
+    LL_FOREACH(ctx->endpoint, ep) {
+      if (coap_is_af_no_socket(&ep->bind_addr) &&
+          coap_address_equals(&ep->bind_addr, local)) {
+        *ep_found = ep;
+        SESSIONS_ITER(ep->sessions, s, rtmp) {
+          if (coap_address_equals(&s->addr_info.remote, remote))
+            return s;
+        }
+        return NULL;
+      }
+    }
+  }
+#endif /* COAP_SERVER_SUPPORT */
+  (void)s;
+  (void)rtmp;
+  return NULL;
+}
+
+/*
+ * A datagram, for a client session, or for an endpoint (which finds or
+ * creates the session, as for a datagram read from a socket).
+ */
+static int
+coap_no_socket_dgrm_received(coap_context_t *ctx, coap_endpoint_t *ep,
+                             coap_session_t *session,
+                             const coap_address_t *remote,
+                             const uint8_t *data, size_t datalen,
+                             coap_tick_t now) {
+  coap_packet_t packet;
+  int result;
+
+  if (datalen == 0)
+    return 0;
+  memset(&packet, 0, sizeof(packet));
+  if (ep) {
+#if COAP_SERVER_SUPPORT
+    coap_address_set_no_socket(&packet.addr_info.remote,
+                               coap_address_get_no_socket_id(remote));
+    coap_address_copy(&packet.addr_info.local, &ep->bind_addr);
+    /* Only the DTLS first byte checks read the payload here */
+    packet.payload = (unsigned char *)coap_malloc_type(COAP_STRING, datalen);
+    if (!packet.payload)
+      return 0;
+    memcpy(packet.payload, data, datalen);
+    packet.length = datalen;
+    session = coap_endpoint_get_session(ep, &packet, now);
+#endif /* COAP_SERVER_SUPPORT */
+  } else if (session) {
+    if (!coap_netif_available(session))
+      return 0;
+    packet.payload = (unsigned char *)coap_malloc_type(COAP_STRING, datalen);
+    if (!packet.payload)
+      return 0;
+    memcpy(packet.payload, data, datalen);
+    packet.length = datalen;
+    memcpy(&packet.addr_info, &session->addr_info, sizeof(packet.addr_info));
+  }
+  if (!session || session->hold_in_use) {
+    /* No session, or it is in use: dropped, as a socket may drop it */
+    if (session)
+      coap_log_debug("*  %s: netif: session in use, datagram dropped\n",
+                     coap_session_str(session));
+    coap_free_type(COAP_STRING, packet.payload);
+    return 0;
+  }
+  coap_session_hold_lkd(session);
+  coap_log_debug("*  %s: netif: recv %4" PRIuS " bytes\n",
+                 coap_session_str(session), datalen);
+  session->last_rx_tx = now;
+#if COAP_CLIENT_SUPPORT
+  if (session->session_failed) {
+    session->session_failed = 0;
+    coap_handle_event_lkd(ctx, COAP_EVENT_RECONNECT_SUCCESS, session);
+  }
+#endif /* COAP_CLIENT_SUPPORT */
+  result = coap_handle_dgram_for_proto(ctx, session, &packet);
+#if COAP_SERVER_SUPPORT
+  if (ep && ep->proto == COAP_PROTO_DTLS &&
+      session->type == COAP_SESSION_TYPE_HELLO && result == 1)
+    coap_session_new_dtls_session(session, now);
+#endif /* COAP_SERVER_SUPPORT */
+  (void)result;
+  coap_session_unhold_lkd(session);
+  coap_free_type(COAP_STRING, packet.payload);
+  return 1;
+}
+
+#if !COAP_DISABLE_TCP
+/*
+ * A write handler that failed has closed the stream
+ * (coap_netif_no_socket_strm_write()). Not every caller of the write
+ * disconnects the session, so the session is disconnected here if need be.
+ */
+static void
+coap_no_socket_check_gone(coap_session_t *session) {
+  if (!coap_netif_available(session) &&
+      session->state != COAP_SESSION_STATE_NONE)
+    coap_session_disconnected_lkd(session, COAP_NACK_NOT_DELIVERABLE);
+}
+
+/*
+ * The most bytes a stream session keeps while it is in use: twice the
+ * largest message its CSM accepts, and at least one read buffer. Past that
+ * the peer is sending faster than the session can be read, and the session
+ * is closed.
+ */
+static size_t
+coap_no_socket_max_kept(const coap_session_t *session) {
+  size_t max_kept = 2 * (size_t)session->context->csm_max_message_size;
+
+  return max_kept < COAP_RXBUFFER_SIZE ? COAP_RXBUFFER_SIZE : max_kept;
+}
+
+/*
+ * Keeps stream bytes passed while the session was in use (libcoap releases
+ * its lock around the application's handlers), to be read when it no longer
+ * is.
+ *
+ * Returns 0 if the bytes cannot be kept (no memory, or, if @p bounded, more
+ * than coap_no_socket_max_kept()): the session is then disconnected, as the
+ * stream's framing is lost.
+ */
+static int
+coap_no_socket_keep_rx(coap_session_t *session, const uint8_t *data,
+                       size_t datalen, int bounded) {
+  size_t need = session->ns_rx_buf_len + datalen;
+
+  if (need < datalen ||
+      (bounded && need > coap_no_socket_max_kept(session))) {
+    coap_log_warn("***%s: AF_NO_SOCKET: too many bytes kept while in use\n",
+                  coap_session_str(session));
+    goto fail;
+  }
+  if (need > session->ns_rx_buf_size) {
+    size_t size = session->ns_rx_buf_size ? session->ns_rx_buf_size : 256;
+    uint8_t *buf;
+
+    while (size < need) {
+      if (size > ((size_t)-1) / 2)
+        goto fail;
+      size *= 2;
+    }
+    buf = coap_malloc_type(COAP_STRING, size);
+    if (!buf) {
+      coap_log_warn("***%s: AF_NO_SOCKET: no memory to keep bytes\n",
+                    coap_session_str(session));
+      goto fail;
+    }
+    if (session->ns_rx_buf_len)
+      memcpy(buf, session->ns_rx_buf, session->ns_rx_buf_len);
+    coap_free_type(COAP_STRING, session->ns_rx_buf);
+    session->ns_rx_buf = buf;
+    session->ns_rx_buf_size = size;
+  }
+  memcpy(session->ns_rx_buf + session->ns_rx_buf_len, data, datalen);
+  session->ns_rx_buf_len += datalen;
+  /* Wake coap_io_process() in case nothing else reads them */
+  coap_update_io_timer(session->context, 0);
+  return 1;
+
+fail:
+  /* Deferred while the session is in use */
+  coap_session_disconnected_lkd(session, COAP_NACK_NOT_DELIVERABLE);
+  return 0;
+}
+
+/* Runs bytes through the stream read path. The caller holds the session. */
+static void
+coap_no_socket_read(coap_session_t *session, const uint8_t *data,
+                    size_t datalen, coap_tick_t now) {
+  session->ns_rx_data = data;
+  session->ns_rx_len = datalen;
+  session->sock.flags |= COAP_SOCKET_CAN_READ;
+  coap_read_session(session->context, session, now);
+  session->ns_rx_data = NULL;
+  session->ns_rx_len = 0;
+  session->sock.flags &= ~COAP_SOCKET_CAN_READ;
+}
+
+/*
+ * Reads the bytes kept by coap_no_socket_keep_rx(). The caller holds the
+ * session. More may be kept while they are read (a handler runs without the
+ * lock), so the buffer is taken from the session first.
+ */
+static void
+coap_no_socket_read_kept(coap_session_t *session, coap_tick_t now) {
+  while (session->ns_rx_buf_len && coap_netif_available(session) &&
+         !session->disconnect_pending) {
+    uint8_t *buf = session->ns_rx_buf;
+    size_t len = session->ns_rx_buf_len;
+
+    session->ns_rx_buf = NULL;
+    session->ns_rx_buf_len = 0;
+    session->ns_rx_buf_size = 0;
+    coap_no_socket_read(session, buf, len, now);
+    coap_free_type(COAP_STRING, buf);
+  }
+}
+
+static int
+coap_no_socket_strm_received(coap_session_t *session, const uint8_t *data,
+                             size_t datalen, coap_tick_t now) {
+  int ret;
+
+  /* A WS client session's state is NONE until its handshake is done */
+  if (!coap_netif_available(session) || session->disconnect_pending ||
+      (session->sock.flags & COAP_SOCKET_WANT_CONNECT))
+    return 0;
+  if (datalen == 0)
+    return 1;
+  if (session->hold_in_use || session->ns_in_write) {
+    /*
+     * The session is in use, by this function or by other work whose
+     * handler is running without the lock, or its write handler is running.
+     * Keep the bytes in order; they are read when that work is done (the
+     * outermost coap_session_unhold_lkd()), or by the next coap_io_process().
+     */
+    return coap_no_socket_keep_rx(session, data, datalen, 1);
+  }
+
+  /* Make sure the session object is not deleted in one of the callbacks */
+  coap_session_hold_lkd(session);
+  if (session->ns_rx_buf_len) {
+    /*
+     * Bytes kept earlier go first. These are read straight away, so they
+     * are not held to the bound on what is kept.
+     */
+    if (!coap_no_socket_keep_rx(session, data, datalen, 0)) {
+      /* The disconnect is done by the unhold */
+      coap_session_unhold_lkd(session);
+      return 0;
+    }
+  } else {
+    coap_no_socket_read(session, data, datalen, now);
+  }
+  /* Read what was kept, including what is kept while that is read */
+  coap_no_socket_read_kept(session, now);
+  coap_no_socket_check_gone(session);
+  ret = !session->disconnect_pending && coap_netif_available(session);
+  /* Any disconnect deferred by the work above is done here */
+  coap_session_unhold_lkd(session);
+  return ret;
+}
+
+void
+coap_no_socket_unhold_read(coap_session_t *session) {
+#if COAP_CONSTRAINED_STACK
+  /*
+   * coap_read_session() reads into a static buffer, and this unhold may be
+   * inside coap_read_session() for another session, so the bytes are left to
+   * the next coap_io_process() (coap_no_socket_keep_rx() has woken it).
+   */
+  (void)session;
+#else /* ! COAP_CONSTRAINED_STACK */
+  coap_tick_t now;
+
+  if (session->ns_in_write)
+    return;
+  coap_ticks(&now);
+  coap_no_socket_read_kept(session, now);
+  coap_no_socket_check_gone(session);
+#endif /* ! COAP_CONSTRAINED_STACK */
+}
+
+/* Reads what a stream session kept while it was in use, if it is free now */
+static int
+coap_no_socket_drain_session(coap_session_t *session, coap_tick_t now) {
+  if (!session->ns_rx_buf_len)
+    return 0;
+  if (session->hold_in_use || session->ns_in_write)
+    return 1;
+  coap_session_hold_lkd(session);
+  coap_no_socket_read_kept(session, now);
+  coap_no_socket_check_gone(session);
+  coap_session_unhold_lkd(session);
+  return 0;
+}
+
+int
+coap_no_socket_drain(coap_context_t *ctx) {
+  coap_session_t *s, *rtmp;
+  coap_tick_t now;
+  int pending = 0;
+
+  coap_lock_check_locked();
+  coap_ticks(&now);
+#if COAP_SERVER_SUPPORT
+  {
+    coap_endpoint_t *ep;
+    coap_addr_hash_t t_addr_hash;
+
+    LL_FOREACH(ctx->endpoint, ep) {
+      if (!coap_is_af_no_socket(&ep->bind_addr))
+        continue;
+      SESSIONS_ITER_EP_SAFE(ep->sessions, s, rtmp, t_addr_hash) {
+        pending |= coap_no_socket_drain_session(s, now);
+      }
+    }
+  }
+#endif /* COAP_SERVER_SUPPORT */
+#if COAP_CLIENT_SUPPORT
+  SESSIONS_ITER_CL_SAFE(ctx->sessions, s, rtmp) {
+    pending |= coap_no_socket_drain_session(s, now);
+  }
+#endif /* COAP_CLIENT_SUPPORT */
+  (void)s;
+  (void)rtmp;
+  return pending;
+}
+#endif /* !COAP_DISABLE_TCP */
+
+int
+coap_no_socket_received_lkd(coap_context_t *ctx, const coap_address_t *local,
+                            const coap_address_t *remote,
+                            const uint8_t *data, size_t datalen) {
+  coap_session_t *session;
+  coap_endpoint_t *ep;
+  coap_tick_t now;
+
+  coap_lock_check_locked();
+  if (!ctx || !remote || (datalen && !data))
+    return 0;
+  session = coap_no_socket_find(ctx, local, remote, &ep);
+  coap_ticks(&now);
+#if COAP_SERVER_SUPPORT
+  if (ep && COAP_PROTO_NOT_RELIABLE(ep->proto))
+    return coap_no_socket_dgrm_received(ctx, ep, NULL, remote, data, datalen,
+                                        now);
+#endif /* COAP_SERVER_SUPPORT */
+  if (session && COAP_PROTO_NOT_RELIABLE(session->proto))
+    return coap_no_socket_dgrm_received(ctx, NULL, session, remote, data,
+                                        datalen, now);
+#if !COAP_DISABLE_TCP
+#if COAP_SERVER_SUPPORT
+  if (ep && session && !coap_netif_available(session) && session->ref == 0 &&
+      !session->hold_in_use) {
+    /*
+     * A closed session from an earlier link with the same address, which
+     * the next coap_io_process() would free. Free it now for the new link.
+     */
+    coap_handle_event_lkd(ctx, COAP_EVENT_SERVER_SESSION_DEL, session);
+    coap_session_free(session);
+    session = NULL;
+  }
+  if (ep && !session) {
+    coap_address_t peer;
+
+    /* A new link: accepted, as from a listening socket */
+    coap_address_copy(&peer, remote);
+    session = coap_new_server_session(ctx, ep, &peer);
+    if (!session)
+      return 0;
+  }
+#endif /* COAP_SERVER_SUPPORT */
+  if (session)
+    return coap_no_socket_strm_received(session, data, datalen, now);
+#endif /* !COAP_DISABLE_TCP */
+  return 0;
+}
+
+void
+coap_no_socket_writable_lkd(coap_context_t *ctx, const coap_address_t *local,
+                            const coap_address_t *remote) {
+  coap_session_t *session;
+  coap_endpoint_t *ep;
+  coap_tick_t now;
+
+  coap_lock_check_locked();
+  if (!ctx || !remote)
+    return;
+  session = coap_no_socket_find(ctx, local, remote, &ep);
+  if (!session || !coap_netif_available(session))
+    return;
+  coap_ticks(&now);
+  coap_session_hold_lkd(session);
+#if COAP_CLIENT_SUPPORT && !COAP_DISABLE_TCP
+  if (session->sock.flags & COAP_SOCKET_WANT_CONNECT) {
+    /* The application's link is now open */
+    coap_connect_session(session, now);
+  } else
+#endif /* COAP_CLIENT_SUPPORT && !COAP_DISABLE_TCP */
+    if (session->sock.flags & COAP_SOCKET_WANT_WRITE) {
+      session->sock.flags |= COAP_SOCKET_CAN_WRITE;
+      coap_write_session(ctx, session, now);
+      session->sock.flags &= ~COAP_SOCKET_CAN_WRITE;
+    }
+#if !COAP_DISABLE_TCP
+  coap_no_socket_check_gone(session);
+#endif /* !COAP_DISABLE_TCP */
+  coap_session_unhold_lkd(session);
+}
+
+void
+coap_no_socket_closed_lkd(coap_context_t *ctx, const coap_address_t *local,
+                          const coap_address_t *remote) {
+  coap_session_t *session;
+  coap_endpoint_t *ep;
+
+  coap_lock_check_locked();
+  if (!ctx || !remote)
+    return;
+  session = coap_no_socket_find(ctx, local, remote, &ep);
+  if (!session || !coap_netif_available(session))
+    return;
+  coap_session_disconnected_lkd(session, COAP_NACK_NOT_DELIVERABLE);
+}
+
+#else /* ! COAP_AF_NO_SOCKET_SUPPORT */
+
+int
+coap_no_socket_received_lkd(coap_context_t *ctx, const coap_address_t *local,
+                            const coap_address_t *remote,
+                            const uint8_t *data, size_t datalen) {
+  (void)ctx;
+  (void)local;
+  (void)remote;
+  (void)data;
+  (void)datalen;
+  return 0;
+}
+
+void
+coap_no_socket_writable_lkd(coap_context_t *ctx, const coap_address_t *local,
+                            const coap_address_t *remote) {
+  (void)ctx;
+  (void)local;
+  (void)remote;
+}
+
+void
+coap_no_socket_closed_lkd(coap_context_t *ctx, const coap_address_t *local,
+                          const coap_address_t *remote) {
+  (void)ctx;
+  (void)local;
+  (void)remote;
+}
+#endif /* ! COAP_AF_NO_SOCKET_SUPPORT */
+
+COAP_API int
+coap_no_socket_received(coap_context_t *ctx, const coap_address_t *local,
+                        const coap_address_t *remote,
+                        const uint8_t *data, size_t datalen) {
+  int ret;
+
+  coap_lock_lock(return 0);
+  ret = coap_no_socket_received_lkd(ctx, local, remote, data, datalen);
+  coap_lock_unlock();
+  return ret;
+}
+
+COAP_API void
+coap_no_socket_writable(coap_context_t *ctx, const coap_address_t *local,
+                        const coap_address_t *remote) {
+  coap_lock_lock(return);
+  coap_no_socket_writable_lkd(ctx, local, remote);
+  coap_lock_unlock();
+}
+
+COAP_API void
+coap_no_socket_closed(coap_context_t *ctx, const coap_address_t *local,
+                      const coap_address_t *remote) {
+  coap_lock_lock(return);
+  coap_no_socket_closed_lkd(ctx, local, remote);
+  coap_lock_unlock();
+}
 
 COAP_API void
 coap_io_do_io(coap_context_t *ctx, coap_tick_t now) {
