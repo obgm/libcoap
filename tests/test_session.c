@@ -271,6 +271,79 @@ t_session_setup_timeout_wrap(void) {
 #endif /* ! COAP_DISABLE_TCP && COAP_SERVER_SUPPORT */
 }
 
+static void
+t_session_first_timeout(void) {
+  const coap_tick_t before_wrap = (coap_tick_t)0 - COAP_TICKS_PER_SECOND;
+  const coap_tick_t max_tick_secs =
+      (((coap_tick_t)~(coap_tick_t)0) >> 1) / COAP_TICKS_PER_SECOND;
+  const unsigned int expected_max = max_tick_secs < COAP_MAX_FIRST_TIMEOUT ?
+                                    (unsigned int)max_tick_secs :
+                                    (unsigned int)COAP_MAX_FIRST_TIMEOUT;
+  coap_context_t *l_ctx = coap_new_context(NULL);
+  coap_session_t *s = l_ctx ? t_setup_session(l_ctx, COAP_PROTO_UDP, 20024) : NULL;
+  unsigned int num_sockets;
+  unsigned int wait_ms;
+  coap_tick_t start;
+  coap_tick_t end;
+
+  CU_ASSERT_PTR_NOT_NULL(s);
+  if (s) {
+    CU_ASSERT(coap_context_get_first_timeout(l_ctx) == COAP_DEFAULT_FIRST_TIMEOUT);
+    coap_context_set_first_timeout(l_ctx, 10);
+    CU_ASSERT(coap_context_get_first_timeout(l_ctx) == 10);
+    coap_context_set_first_timeout(l_ctx, 0);
+    CU_ASSERT(coap_context_get_first_timeout(l_ctx) == COAP_DEFAULT_FIRST_TIMEOUT);
+    coap_context_set_first_timeout(l_ctx, UINT_MAX);
+    CU_ASSERT(coap_context_get_first_timeout(l_ctx) == expected_max);
+
+    /* Clamped maximum still expires cleanly across tick wrap */
+    s->doing_first = 1;
+    s->doing_first_timeout = before_wrap;
+    coap_lock_lock(CU_FAIL_FATAL("cannot lock libcoap"));
+    coap_io_prepare_io_lkd(l_ctx, NULL, 0, &num_sockets,
+                           before_wrap + COAP_FIRST_TIMEOUT_TICKS(s) - 1);
+    CU_ASSERT(s->doing_first == 1);
+    coap_io_prepare_io_lkd(l_ctx, NULL, 0, &num_sockets,
+                           before_wrap + COAP_FIRST_TIMEOUT_TICKS(s));
+    CU_ASSERT(s->doing_first == 0);
+    CU_ASSERT(s->doing_first_timeout == 0);
+    coap_lock_unlock();
+
+    /* Custom first_timeout > 5s is honored by coap_io_prepare_io_lkd() */
+    coap_context_set_first_timeout(l_ctx, 10);
+    s->doing_first = 1;
+    s->doing_first_timeout = before_wrap;
+    coap_lock_lock(CU_FAIL_FATAL("cannot lock libcoap"));
+    wait_ms = coap_io_prepare_io_lkd(l_ctx, NULL, 0, &num_sockets,
+                                     before_wrap + 5 * COAP_TICKS_PER_SECOND);
+    CU_ASSERT(s->doing_first == 1);
+    CU_ASSERT(wait_ms == 5000);
+    coap_io_prepare_io_lkd(l_ctx, NULL, 0, &num_sockets,
+                           before_wrap + 10 * COAP_TICKS_PER_SECOND - 1);
+    CU_ASSERT(s->doing_first == 1);
+    coap_io_prepare_io_lkd(l_ctx, NULL, 0, &num_sockets,
+                           before_wrap + 10 * COAP_TICKS_PER_SECOND);
+    CU_ASSERT(s->doing_first == 0);
+    CU_ASSERT(s->doing_first_timeout == 0);
+    coap_lock_unlock();
+
+    /* coap_client_delay_first() honors configured first_timeout */
+    coap_context_set_first_timeout(l_ctx, 1);
+    s->doing_first = 1;
+    s->doing_first_timeout = 0;
+    coap_ticks(&start);
+    coap_lock_lock(CU_FAIL_FATAL("cannot lock libcoap"));
+    CU_ASSERT(coap_client_delay_first(s) == 1);
+    coap_lock_unlock();
+    coap_ticks(&end);
+    CU_ASSERT(s->doing_first == 0);
+    CU_ASSERT(s->doing_first_timeout == 0);
+    CU_ASSERT((end - start) >= COAP_TICKS_PER_SECOND - COAP_TICKS_PER_SECOND / 10);
+    CU_ASSERT((end - start) < 4 * COAP_TICKS_PER_SECOND);
+  }
+  coap_free_context(l_ctx);
+}
+
 static unsigned int reconnects_started;
 
 static int
@@ -1796,6 +1869,7 @@ t_init_session_tests(void) {
   SESSION_TEST(suite, t_session_repeated_elective_options);
   SESSION_TEST(suite, t_session_repeated_critical_options);
   SESSION_TEST(suite, t_session_setup_timeout_wrap);
+  SESSION_TEST(suite, t_session_first_timeout);
   SESSION_TEST(suite, t_session_reconnect_wrap);
   SESSION_TEST(suite, t_session1);
   SESSION_TEST(suite, t_session2);

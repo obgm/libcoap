@@ -25,6 +25,8 @@ coap_context_set_session_timeout,
 coap_context_get_session_timeout,
 coap_context_set_csm_timeout_ms,
 coap_context_get_csm_timeout_ms,
+coap_context_set_first_timeout,
+coap_context_get_first_timeout,
 coap_context_set_max_token_size,
 coap_context_set_app_data2,
 coap_context_get_app_data,
@@ -76,6 +78,11 @@ const coap_context_t *_context_);*
 unsigned int _csm_timeout_ms_);*
 
 *unsigned int coap_context_get_csm_timeout_ms(const coap_context_t *_context_);*
+
+*void coap_context_set_first_timeout(coap_context_t *_context_,
+unsigned int _first_timeout_);*
+
+*unsigned int coap_context_get_first_timeout(const coap_context_t *_context_);*
 
 *void coap_context_set_max_token_size(coap_context_t *_context_,
 size_t _max_token_size_);*
@@ -236,6 +243,22 @@ milliseconds.
 The *coap_context_get_csm_timeout_ms*() function returns the milliseconds to wait
 for a (TCP) CSM negotiation response from the peer for _context_,
 
+*Function: coap_context_set_first_timeout()*
+
+The *coap_context_set_first_timeout*() function sets the number of seconds to
+wait for the initial client session setup or first request/response exchange
+(such as connection setup, Extended Token, Q-Block, or OSCORE checks) to
+_first_timeout_ for _context_ before timing out and releasing delayed
+transmissions. The default is 5 seconds. Setting _first_timeout_ to 0 resets
+it to the default of 5 seconds. The maximum value for _first_timeout_ is
+86400 seconds.
+
+*Function: coap_context_get_first_timeout()*
+
+The *coap_context_get_first_timeout*() function returns the seconds to wait for
+the initial client session setup or first request/response exchange for
+_context_.
+
 *Function: coap_context_set_max_token_size()*
 
 The *coap_context_set_max_token_size*() function sets the _max_token_size_
@@ -347,6 +370,9 @@ out an idle server session.
 
 *coap_context_get_csm_timeout_ms*() returns the milliseconds to wait for a
 (TCP) CSM negotiation response from the peer.
+
+*coap_context_get_first_timeout*() returns the seconds to wait for the initial
+client session setup or first request/response exchange.
 
 *coap_context_get_app_data*() returns a previously defined pointer.
 
