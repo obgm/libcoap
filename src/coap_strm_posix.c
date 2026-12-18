@@ -405,6 +405,11 @@ ssize_t
 coap_socket_write(coap_socket_t *sock, const uint8_t *data, size_t data_len) {
   ssize_t r;
 
+  /* Check if socket is still active */
+  if (sock->fd == COAP_INVALID_SOCKET || sock->flags == COAP_SOCKET_EMPTY) {
+    errno = ECONNRESET;
+    return -1;
+  }
   sock->flags &= ~(COAP_SOCKET_WANT_WRITE | COAP_SOCKET_CAN_WRITE);
 #ifdef _WIN32
   r = send(sock->fd, (const char *)data, (int)data_len, 0);
@@ -463,6 +468,12 @@ coap_socket_write(coap_socket_t *sock, const uint8_t *data, size_t data_len) {
 ssize_t
 coap_socket_read(coap_socket_t *sock, uint8_t *data, size_t data_len) {
   ssize_t r;
+
+  /* Check if socket is still active */
+  if (sock->fd == COAP_INVALID_SOCKET || sock->flags == COAP_SOCKET_EMPTY) {
+    errno = ECONNRESET;
+    return -1;
+  }
 
 #ifdef _WIN32
   r = recv(sock->fd, (char *)data, (int)data_len, 0);
