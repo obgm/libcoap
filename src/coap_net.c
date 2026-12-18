@@ -17,6 +17,7 @@
 #include "coap3/coap_mutex_internal.h"
 
 #include <ctype.h>
+#include <signal.h>
 #include <stdio.h>
 #ifdef HAVE_LIMITS_H
 #include <limits.h>
@@ -103,7 +104,7 @@
 /** creates a Qx.FRAC_BITS from session's 'ack_timeout' */
 #define ACK_TIMEOUT Q(FRAC_BITS, session->ack_timeout)
 
-static int send_recv_terminate = 0;
+static volatile sig_atomic_t send_recv_terminate = 0;
 
 COAP_STATIC_INLINE coap_queue_t *
 coap_malloc_node(void) {

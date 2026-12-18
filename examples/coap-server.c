@@ -82,7 +82,7 @@ static char *tls_engine_conf = NULL;
 static int ec_jpake = 0;
 
 /* set to 1 to request clean server shutdown */
-static volatile int quit = 0;
+static volatile sig_atomic_t quit = 0;
 
 /* set to 1 if persist information is to be kept on server shutdown */
 static int keep_persist = 0;
