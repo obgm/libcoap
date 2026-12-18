@@ -309,6 +309,7 @@ void
 coap_reset_doing_first(coap_session_t *session) {
   if (session->doing_first) {
     session->doing_first = 0;
+    session->doing_first_timeout = 0;
     while (!session->doing_first && session->doing_first_pdu) {
       coap_pdu_t *k_pdu = session->doing_first_pdu;
 
@@ -666,8 +667,8 @@ release_1:
       }
     }
     if (s->doing_first && s->doing_first_timeout) {
-      if (coap_ticks_gt(s->doing_first_timeout + 5 * COAP_TICKS_PER_SECOND, now)) {
-        s_timeout = s->doing_first_timeout + 5 * COAP_TICKS_PER_SECOND - now;
+      if (coap_ticks_gt(s->doing_first_timeout + COAP_FIRST_TIMEOUT_TICKS(s), now)) {
+        s_timeout = s->doing_first_timeout + COAP_FIRST_TIMEOUT_TICKS(s) - now;
         if (s_timeout < timeout)
           timeout = s_timeout;
       } else {

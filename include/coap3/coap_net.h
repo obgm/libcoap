@@ -558,6 +558,29 @@ void coap_context_set_csm_timeout_ms(coap_context_t *context,
 unsigned int coap_context_get_csm_timeout_ms(const coap_context_t *context);
 
 /**
+ * Set the first response timeout value. The number of seconds to wait for
+ * the initial client session setup / first request-response exchange
+ * (such as connection setup, Extended Token, Q-Block, or OSCORE checks)
+ * to complete before releasing delayed transmissions.
+ * The initial default is 5 seconds.
+ *
+ * @param context       The coap_context_t object.
+ * @param first_timeout The first timeout value in seconds (0 resets to the
+ *                      default of 5 seconds; maximum is 86400 seconds).
+ */
+void coap_context_set_first_timeout(coap_context_t *context,
+                                    unsigned int first_timeout);
+
+/**
+ * Get the first response timeout value.
+ *
+ * @param context The coap_context_t object.
+ *
+ * @return The first timeout value in seconds.
+ */
+unsigned int coap_context_get_first_timeout(const coap_context_t *context);
+
+/**
  * Set the CSM max session size value. The largest PDU that can be received.
  *
  * @param context    The coap_context_t object.

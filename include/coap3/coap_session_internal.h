@@ -48,6 +48,14 @@ extern "C" {
 #define COAP_DEFAULT_MAX_CLIENT_SESSIONS 1000
 #endif /* COAP_DEFAULT_MAX_CLIENT_SESSIONS */
 
+#ifndef COAP_DEFAULT_FIRST_TIMEOUT
+#define COAP_DEFAULT_FIRST_TIMEOUT 5
+#endif /* COAP_DEFAULT_FIRST_TIMEOUT */
+
+#ifndef COAP_MAX_FIRST_TIMEOUT
+#define COAP_MAX_FIRST_TIMEOUT 86400UL
+#endif /* COAP_MAX_FIRST_TIMEOUT */
+
 /**
  * @ingroup internal_api
  * @defgroup session_internal Sessions
@@ -1024,6 +1032,14 @@ void coap_session_reestablished(coap_session_t *session);
  */
 #define COAP_NON_TIMEOUT_RANDOM(s) \
   coap_get_non_timeout_random(s)
+
+#if COAP_CLIENT_SUPPORT
+#define COAP_FIRST_TIMEOUT_TICKS(s) \
+  ((coap_tick_t)(s)->context->first_timeout * COAP_TICKS_PER_SECOND)
+
+#define COAP_FIRST_TIMEOUT_MSECS(s) \
+  ((uint32_t)(s)->context->first_timeout * 1000U)
+#endif /* COAP_CLIENT_SUPPORT */
 
 /** @} */
 

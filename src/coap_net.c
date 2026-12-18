@@ -630,6 +630,36 @@ coap_context_get_csm_timeout_ms(const coap_context_t *context) {
 }
 
 void
+coap_context_set_first_timeout(coap_context_t *context,
+                               unsigned int first_timeout) {
+#if COAP_CLIENT_SUPPORT
+  const coap_tick_t max_tick_secs =
+      (((coap_tick_t)~(coap_tick_t)0) >> 1) / COAP_TICKS_PER_SECOND;
+  const uint64_t max_secs = max_tick_secs < COAP_MAX_FIRST_TIMEOUT ?
+                            (uint64_t)max_tick_secs : COAP_MAX_FIRST_TIMEOUT;
+
+  if (first_timeout == 0)
+    first_timeout = COAP_DEFAULT_FIRST_TIMEOUT;
+  if ((uint64_t)first_timeout > max_secs)
+    first_timeout = (unsigned int)max_secs;
+  context->first_timeout = first_timeout;
+#else /* ! COAP_CLIENT_SUPPORT */
+  (void)context;
+  (void)first_timeout;
+#endif /* ! COAP_CLIENT_SUPPORT */
+}
+
+unsigned int
+coap_context_get_first_timeout(const coap_context_t *context) {
+#if COAP_CLIENT_SUPPORT
+  return context->first_timeout;
+#else /* ! COAP_CLIENT_SUPPORT */
+  (void)context;
+  return 0;
+#endif /* ! COAP_CLIENT_SUPPORT */
+}
+
+void
 coap_context_set_csm_max_message_size(coap_context_t *context,
                                       uint32_t csm_max_message_size) {
   assert(csm_max_message_size >= 64);
@@ -868,6 +898,7 @@ coap_new_context(const coap_address_t *listen_addr) {
   /* set default session max counts */
 #if COAP_CLIENT_SUPPORT
   c->max_client_sessions = COAP_DEFAULT_MAX_CLIENT_SESSIONS;
+  coap_context_set_first_timeout(c, COAP_DEFAULT_FIRST_TIMEOUT);
 #endif /* COAP_CLIENT_SUPPORT */
 #if COAP_SERVER_SUPPORT
   c->max_server_sessions = COAP_DEFAULT_MAX_SERVER_SESSIONS;
@@ -1597,7 +1628,7 @@ int
 coap_client_delay_first(coap_session_t *session) {
 #if COAP_CLIENT_SUPPORT
   if (session->type == COAP_SESSION_TYPE_CLIENT && session->doing_first) {
-    int timeout_ms = 5000;
+    uint32_t timeout_ms = COAP_FIRST_TIMEOUT_MSECS(session);
     coap_session_state_t current_state = session->state;
 
     if (session->delay_recursive) {
@@ -1629,8 +1660,8 @@ coap_client_delay_first(coap_session_t *session) {
         result = 0;
       }
 
-      if (result < timeout_ms) {
-        timeout_ms -= result;
+      if ((uint32_t)result < timeout_ms) {
+        timeout_ms -= (uint32_t)result;
       } else {
         if (session->doing_first == 1) {
           /* Timeout failure of some sort with first request */
@@ -1870,10 +1901,11 @@ coap_send_lkd(coap_session_t *session, coap_pdu_t *pdu) {
        * is OK. Continue sending current pdu to test things.
        *
        * Record when we started waiting so coap_io_prepare_io_lkd() can time
-       * out (same 5s window as Extended Token / Q-Block) and call
-       * coap_reset_doing_first(). Without doing_first_timeout set, UDP clients
-       * could stall forever if no response arrives (e.g. observe resubscribe
-       * while recipient_ctx->initial_state is still 1).
+       * out (using the context's first_timeout window, as for Extended Token
+       * and Q-Block) and call coap_reset_doing_first(). Without
+       * doing_first_timeout set, UDP clients could stall forever if no
+       * response arrives (e.g. observe resubscribe while
+       * recipient_ctx->initial_state is still 1).
        */
       session->doing_first = 1;
       coap_ticks(&session->doing_first_timeout);

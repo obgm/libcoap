@@ -2914,6 +2914,71 @@ fail:
   coap_free_context(c_ctx);
   coap_free_context(s_ctx);
 }
+
+/*
+ * A request queued behind the first OSCORE request must honor
+ * coap_context_set_first_timeout(), not a hardcoded 5 secs.
+ */
+static void
+t_oscore_first_wait(void) {
+  static const char conf_data[] =
+      "master_secret,hex,\"0102030405060708090a0b0c0d0e0f10\"\n"
+      "master_salt,hex,\"9e7ca92223786340\"\n"
+      "sender_id,hex,\"\"\n"
+      "recipient_id,hex,\"01\"\n";
+  const coap_str_const_t conf = { sizeof(conf_data) - 1,
+                                  (const uint8_t *)conf_data
+                                };
+  coap_context_t *l_ctx;
+  coap_oscore_conf_t *oscore_conf;
+  coap_session_t *l_session;
+  coap_address_t saddr;
+  coap_pdu_t *pdu;
+  coap_tick_t before, after, wait;
+  unsigned int num_sockets;
+  uint8_t token;
+
+  coap_address_init(&saddr);
+  saddr.size = sizeof(struct sockaddr_in6);
+  saddr.addr.sin6.sin6_family = AF_INET6;
+  saddr.addr.sin6.sin6_addr = in6addr_loopback;
+  saddr.addr.sin6.sin6_port = htons(20023);
+
+  l_ctx = coap_new_context(NULL);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(l_ctx);
+  coap_context_set_first_timeout(l_ctx, 10);
+  CU_ASSERT_PTR_NOT_NULL(coap_new_endpoint(l_ctx, &saddr, COAP_PROTO_UDP));
+  oscore_conf = coap_new_oscore_conf(conf, NULL, NULL, 0);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(oscore_conf);
+  l_session = coap_new_client_session_oscore(l_ctx, NULL, &saddr,
+                                             COAP_PROTO_UDP, oscore_conf);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(l_session);
+
+  wait = COAP_FIRST_TIMEOUT_TICKS(l_session);
+  CU_ASSERT(wait == 10 * COAP_TICKS_PER_SECOND);
+  coap_ticks(&before);
+  for (token = 1; token <= 2; token++) {
+    pdu = coap_new_pdu(COAP_MESSAGE_CON, COAP_REQUEST_CODE_GET, l_session);
+    FailIf_CU_ASSERT_PTR_NOT_NULL(pdu);
+    coap_add_token(pdu, 1, &token);
+    CU_ASSERT(coap_send(l_session, pdu) != COAP_INVALID_MID);
+  }
+  FailIf_CU_ASSERT_PTR_NOT_NULL(l_session->doing_first_pdu);
+
+  coap_ticks(&after);
+  coap_lock_lock(goto fail);
+  coap_io_prepare_io_lkd(l_ctx, NULL, 0, &num_sockets,
+                         before + 5 * COAP_TICKS_PER_SECOND);
+  CU_ASSERT_PTR_NOT_NULL(l_session->doing_first_pdu);
+  coap_io_prepare_io_lkd(l_ctx, NULL, 0, &num_sockets, before + wait - 1);
+  CU_ASSERT_PTR_NOT_NULL(l_session->doing_first_pdu);
+  coap_io_prepare_io_lkd(l_ctx, NULL, 0, &num_sockets, after + wait);
+  CU_ASSERT_PTR_NULL(l_session->doing_first_pdu);
+  coap_lock_unlock();
+
+fail:
+  coap_free_context(l_ctx);
+}
 #endif /* COAP_CLIENT_SUPPORT */
 
 /************************************************************************
@@ -3011,6 +3076,7 @@ t_init_oscore_tests(void) {
 #if COAP_CLIENT_SUPPORT
     OSCORE_TEST(t_oscore_decrypt_fail_nstart);
     OSCORE_TEST(t_oscore_echo_nstart);
+    OSCORE_TEST(t_oscore_first_wait);
 #endif /* COAP_CLIENT_SUPPORT */
   }
 
