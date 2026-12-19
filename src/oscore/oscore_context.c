@@ -70,27 +70,20 @@ compose_info(uint8_t *buffer,
              coap_str_const_t *type,
              size_t out_len) {
   size_t ret = 0;
-  size_t rem_size = buf_size;
 
-  ret += oscore_cbor_put_array(&buffer, &rem_size, 5);
-  ret += oscore_cbor_put_bytes(&buffer,
-                               &rem_size,
-                               id ? id->s : NULL,
-                               id ? id->length : 0);
-  if (id_context != NULL && id_context->length > 0) {
-    ret += oscore_cbor_put_bytes(&buffer,
-                                 &rem_size,
-                                 id_context->s,
-                                 id_context->length);
-  } else {
-    ret += oscore_cbor_put_nil(&buffer, &rem_size);
+  if (!oscore_cbor_put_array(&buffer, &buf_size, 5, &ret) ||
+      !oscore_cbor_put_bytes(&buffer, &buf_size, id ? id->s : NULL, id ? id->length : 0, &ret))
+    return 0;
+  if (id_context && id_context->length) {
+    if (!oscore_cbor_put_bytes(&buffer, &buf_size, id_context->s, id_context->length, &ret))
+      return 0;
+  } else if (!oscore_cbor_put_nil(&buffer, &buf_size, &ret)) {
+    return 0;
   }
-  ret += oscore_cbor_put_unsigned(&buffer, &rem_size, alg);
-  ret += oscore_cbor_put_text(&buffer,
-                              &rem_size,
-                              (const char *)type->s,
-                              type->length);
-  ret += oscore_cbor_put_unsigned(&buffer, &rem_size, out_len);
+  if (!oscore_cbor_put_unsigned(&buffer, &buf_size, alg, &ret) ||
+      !oscore_cbor_put_text(&buffer, &buf_size, (const char *)type->s, type->length, &ret) ||
+      !oscore_cbor_put_unsigned(&buffer, &buf_size, out_len, &ret))
+    return 0;
   return ret;
 }
 
@@ -104,39 +97,29 @@ oscore_derive_keystream(oscore_ctx_t *osc_ctx,
                         size_t cs_size,
                         uint8_t *keystream,
                         size_t keystream_size) {
-  uint8_t info_buffer[30];
+  uint8_t info_buffer[80];
   uint8_t *buffer = info_buffer;
   size_t info_len = 0;
   size_t rem_size = sizeof(info_buffer);
-  ;
+  uint8_t type = coap_request ? CBOR_TRUE : CBOR_FALSE;
 
-  info_len += oscore_cbor_put_array(&buffer, &rem_size, 4);
-  /* 1. id */
-  info_len += oscore_cbor_put_bytes(&buffer,
-                                    &rem_size,
-                                    sender_id->s,
-                                    sender_id->length);
-  /* 2. id_context */
-  info_len += oscore_cbor_put_bytes(&buffer,
-                                    &rem_size,
-                                    id_context->s,
-                                    id_context->length);
-  /* 3. type */
-  if (coap_request)
-    info_len += oscore_cbor_put_true(&buffer, &rem_size);
-  else
-    info_len += oscore_cbor_put_false(&buffer, &rem_size);
-  /* 4. L */
-  info_len += oscore_cbor_put_unsigned(&buffer, &rem_size, cs_size);
+  /* [id, id_context, type, L] */
+  if (!oscore_cbor_put_array(&buffer, &rem_size, 4, &info_len) ||
+      !oscore_cbor_put_bytes(&buffer, &rem_size, sender_id ? sender_id->s : NULL,
+                             sender_id ? sender_id->length : 0, &info_len) ||
+      !oscore_cbor_put_bytes(&buffer, &rem_size, id_context ? id_context->s : NULL,
+                             id_context ? id_context->length : 0, &info_len) ||
+      !oscore_cbor_put_simple_value(&buffer, &rem_size, type, &info_len) ||
+      !oscore_cbor_put_unsigned(&buffer, &rem_size, cs_size, &info_len))
+    return 0;
 
-  oscore_hkdf(osc_ctx->hkdf_alg,
-              &cose->partial_iv,
-              osc_ctx->sign_enc_key,
-              info_buffer,
-              info_len,
-              keystream,
-              keystream_size);
-  return 1;
+  return oscore_hkdf(osc_ctx->hkdf_alg,
+                     &cose->partial_iv,
+                     osc_ctx->sign_enc_key,
+                     info_buffer,
+                     info_len,
+                     keystream,
+                     keystream_size);
 }
 #endif /* COAP_OSCORE_GROUP_SUPPORT */
 
@@ -962,6 +945,8 @@ oscore_derive_ctx_from_conf(coap_oscore_conf_t *oscore_conf) {
           oscore_cs_key_params(oscore_conf->sign_curve,
                                COSE_KTY_OKP,
                                &counter_signature_parameters_len);
+      if (!counter_signature_parameters)
+        goto error;
       osc_ctx->alg_group_enc = oscore_conf->alg_group_enc;
       osc_ctx->alg_signature = oscore_conf->alg_signature;
       osc_ctx->alg_pairwise_key_agreement = oscore_conf->alg_pairwise_key_agreement;

@@ -56,17 +56,24 @@ oscore_cs_params(int8_t param, int8_t param_type, size_t *len) {
   uint8_t buf[50];
   size_t rem_size = sizeof(buf);
   uint8_t *pt = buf;
+  uint8_t *result;
 
   *len = 0;
-  *len += oscore_cbor_put_array(&pt, &rem_size, 2);
-  *len += oscore_cbor_put_array(&pt, &rem_size, 1);
-  *len += oscore_cbor_put_number(&pt, &rem_size, param_type);
-  *len += oscore_cbor_put_array(&pt, &rem_size, 2);
-  *len += oscore_cbor_put_number(&pt, &rem_size, param_type);
-  *len += oscore_cbor_put_number(&pt, &rem_size, param);
-  uint8_t *result = coap_malloc_type(COAP_STRING, *len);
+  if (!oscore_cbor_put_array(&pt, &rem_size, 2, len) ||
+      !oscore_cbor_put_array(&pt, &rem_size, 1, len) ||
+      !oscore_cbor_put_number(&pt, &rem_size, param_type, len) ||
+      !oscore_cbor_put_array(&pt, &rem_size, 2, len) ||
+      !oscore_cbor_put_number(&pt, &rem_size, param_type, len) ||
+      !oscore_cbor_put_number(&pt, &rem_size, param, len))
+    goto fail;
+  result = coap_malloc_type(COAP_STRING, *len);
+  if (result == NULL)
+    goto fail;
   memcpy(result, buf, *len);
   return result;
+fail:
+  *len = 0;
+  return NULL;
 }
 
 /* oscore_cs_key_params
@@ -77,14 +84,21 @@ oscore_cs_key_params(cose_curve_t param, int8_t param_type, size_t *len) {
   uint8_t buf[50];
   size_t rem_size = sizeof(buf);
   uint8_t *pt = buf;
+  uint8_t *result;
 
   *len = 0;
-  *len += oscore_cbor_put_array(&pt, &rem_size, 2);
-  *len += oscore_cbor_put_number(&pt, &rem_size, param_type);
-  *len += oscore_cbor_put_number(&pt, &rem_size, param);
-  uint8_t *result = coap_malloc_type(COAP_STRING, *len);
+  if (!oscore_cbor_put_array(&pt, &rem_size, 2, len) ||
+      !oscore_cbor_put_number(&pt, &rem_size, param_type, len) ||
+      !oscore_cbor_put_number(&pt, &rem_size, param, len))
+    goto fail;
+  result = coap_malloc_type(COAP_STRING, *len);
+  if (result == NULL)
+    goto fail;
   memcpy(result, buf, *len);
   return result;
+fail:
+  *len = 0;
+  return NULL;
 }
 
 #if COAP_OSCORE_GROUP_SUPPORT
@@ -96,11 +110,13 @@ extract_param(const uint8_t **oscore_cbor_array, size_t *array_len) {
   int64_t mm = 0;
   uint8_t elem = oscore_cbor_get_next_element(oscore_cbor_array, array_len);
   if (elem == CBOR_ARRAY) {
-    uint64_t arr_size = oscore_cbor_get_element_size(oscore_cbor_array, array_len);
-    if (arr_size != 2)
+    uint64_t arr_size = 0;
+    if (oscore_cbor_get_element_size_checked(oscore_cbor_array, array_len,
+                                             &arr_size) != 0 ||
+        arr_size != 2)
       return 0;
     for (uint16_t i = 0; i < arr_size; i++) {
-      int8_t ok = oscore_cbor_get_number(oscore_cbor_array, array_len, &mm);
+      uint8_t ok = oscore_cbor_get_number(oscore_cbor_array, array_len, &mm);
       if (ok != 0)
         return 0;
     }
@@ -117,14 +133,26 @@ extract_type(const uint8_t **oscore_cbor_array, size_t *array_len) {
   int64_t mm = 0;
   uint8_t elem = oscore_cbor_get_next_element(oscore_cbor_array, array_len);
   if (elem == CBOR_ARRAY) {
-    uint64_t arr_size = oscore_cbor_get_element_size(oscore_cbor_array, array_len);
-    if (arr_size != 2)
+    uint64_t arr_size = 0;
+    if (oscore_cbor_get_element_size_checked(oscore_cbor_array, array_len,
+                                             &arr_size) != 0 ||
+        arr_size != 2)
       return 0;
-    if (oscore_cbor_get_number(oscore_cbor_array, array_len, &mm) == 1)
+    if (oscore_cbor_get_number(oscore_cbor_array, array_len, &mm) != 0)
       return 0;
     return (int)mm;
   }
   return 0;
+}
+
+static int
+put_cred(uint8_t **buffer, size_t *rem, const coap_crypto_cred_t *cred, size_t *used) {
+  const coap_bin_const_t *bytes;
+
+  if (!cred)
+    return 0;
+  bytes = cred->cred_type == OSCORE_AUTH_CRED_CCS ? cred->auth_cred : cred->pub_der;
+  return bytes && oscore_cbor_put_bytes(buffer, rem, bytes->s, bytes->length, used);
 }
 #endif /* COAP_OSCORE_GROUP_SUPPORT */
 
@@ -169,173 +197,78 @@ oscore_prepare_e_aad(oscore_ctx_t *ctx,
 #endif /* COAP_OSCORE_GROUP_SUPPORT */
                      uint8_t *external_aad_ptr,
                      size_t external_aad_size) {
-  size_t external_aad_len = 0;
-  size_t rem_size = external_aad_size;
-  size_t len;
+  uint8_t *p = external_aad_ptr;
+  size_t rem = external_aad_size;
+  size_t len = 0;
+  size_t elements = 5;
 
-#if ! COAP_OSCORE_GROUP_SUPPORT
+#if COAP_OSCORE_GROUP_SUPPORT
+  if (mode != OSCORE_MODE_SINGLE)
+    elements = 9;
+#else /* ! COAP_OSCORE_GROUP_SUPPORT */
   (void)oscore_option;
   (void)oscore_option_len;
   (void)sender_cred;
-#endif /* ! COAP_OSCORE_GROUP_SUPPORT */
+#endif /* COAP_OSCORE_GROUP_SUPPORT */
+
+  /* Array header and OSCORE version */
+  if (!oscore_cbor_put_array(&p, &rem, elements, &len) ||
+      !oscore_cbor_put_unsigned(&p, &rem, 1, &len))
+    goto fail;
 
 #if COAP_OSCORE_GROUP_SUPPORT
   if (mode != OSCORE_MODE_SINGLE) {
-    if ((len = oscore_cbor_put_array(&external_aad_ptr, &rem_size, 9)) == 0)
+    /* RFC 10021 Section 3.4 uses null only for unset algorithms. */
+    const cose_alg_t algs[] = {
+      ctx->aead_alg, ctx->alg_group_enc, ctx->alg_signature, ctx->alg_pairwise_key_agreement
+    };
+    const size_t count = sizeof(algs) / sizeof(algs[0]);
+
+    if (!oscore_cbor_put_array(&p, &rem, count, &len))
       goto fail;
-    external_aad_len += len;
-  } else {
+    for (size_t i = 0; i < count; i++) {
+      if (algs[i]) {
+        if (!oscore_cbor_put_number(&p, &rem, algs[i], &len))
+          goto fail;
+      } else if (!oscore_cbor_put_nil(&p, &rem, &len)) {
+        goto fail;
+      }
+    }
+  } else
 #endif /* COAP_OSCORE_GROUP_SUPPORT */
-    if ((len = oscore_cbor_put_array(&external_aad_ptr, &rem_size, 5)) == 0)
+  {
+    if (!oscore_cbor_put_array(&p, &rem, 1, &len) ||
+        !oscore_cbor_put_number(&p, &rem, ctx->aead_alg, &len))
       goto fail;
-    external_aad_len += len;
-#if COAP_OSCORE_GROUP_SUPPORT
   }
-#endif /* COAP_OSCORE_GROUP_SUPPORT */
 
-  /* oscore_version, always "1" */
-  if ((len = oscore_cbor_put_unsigned(&external_aad_ptr, &rem_size, 1)) == 0)
+  /* Request KID, partial IV and the currently empty protected options */
+  if (!oscore_cbor_put_bytes(&p, &rem, cose->key_id.s, cose->key_id.length, &len) ||
+      !oscore_cbor_put_bytes(&p, &rem, cose->partial_iv.s, cose->partial_iv.length, &len) ||
+      !oscore_cbor_put_bytes(&p, &rem, NULL, 0, &len))
     goto fail;
-  external_aad_len += len;
-
-#if COAP_OSCORE_GROUP_SUPPORT
-  if (mode == OSCORE_MODE_SINGLE) {
-#endif /* COAP_OSCORE_GROUP_SUPPORT */
-    /* Algorithms array with one item*/
-    if ((len = oscore_cbor_put_array(&external_aad_ptr, &rem_size, 1)) == 0)
-      goto fail;
-    external_aad_len += len;
-
-    /* Encryption Algorithm   */
-    if ((len = oscore_cbor_put_number(&external_aad_ptr, &rem_size, ctx->aead_alg)) == 0)
-      goto fail;
-    external_aad_len += len;
-#if COAP_OSCORE_GROUP_SUPPORT
-  } else {
-    /*
-     * Algorithms array with 4 items. RFC 10021 Section 3.4: each entry is the
-     * algorithm from the Common Context, "regardless of whether the endpoint
-     * supports" the group or the pairwise mode, and the CBOR simple value null
-     * only if it is not set.
-     */
-    if ((len = oscore_cbor_put_array(&external_aad_ptr, &rem_size, 4)) == 0)
-      goto fail;
-    external_aad_len += len;
-    /* alg_aead */
-    if (ctx->aead_alg) {
-      if ((len = oscore_cbor_put_number(&external_aad_ptr, &rem_size, ctx->aead_alg)) == 0)
-        goto fail;
-      external_aad_len += len;
-    } else {
-      if ((len = oscore_cbor_put_nil(&external_aad_ptr, &rem_size)) == 0)
-        goto fail;
-      external_aad_len += len;
-    }
-    /* alg_group_enc */
-    if (ctx->alg_group_enc) {
-      if ((len = oscore_cbor_put_number(&external_aad_ptr,
-                                        &rem_size,
-                                        ctx->alg_group_enc)) == 0)
-        goto fail;
-      external_aad_len += len;
-    } else {
-      if ((len = oscore_cbor_put_nil(&external_aad_ptr, &rem_size)) == 0)
-        goto fail;
-      external_aad_len += len;
-    }
-    /* alg_signature */
-    if (ctx->alg_signature) {
-      if ((len = oscore_cbor_put_number(&external_aad_ptr, &rem_size, ctx->alg_signature)) == 0)
-        goto fail;
-      external_aad_len += len;
-    } else {
-      if ((len = oscore_cbor_put_nil(&external_aad_ptr, &rem_size)) == 0)
-        goto fail;
-      external_aad_len += len;
-    }
-    /* alg_pairwise_key_agreement */
-    if (ctx->alg_pairwise_key_agreement) {
-      if ((len = oscore_cbor_put_number(&external_aad_ptr,
-                                        &rem_size,
-                                        ctx->alg_pairwise_key_agreement)) == 0)
-        goto fail;
-      external_aad_len += len;
-    } else {
-      if ((len = oscore_cbor_put_nil(&external_aad_ptr, &rem_size)) == 0)
-        goto fail;
-      external_aad_len += len;
-    }
-  }
-#endif /* COAP_OSCORE_GROUP_SUPPORT */
-
-  /* request_kid */
-  if ((len = oscore_cbor_put_bytes(&external_aad_ptr,
-                                   &rem_size,
-                                   cose->key_id.s,
-                                   cose->key_id.length)) == 0)
-    goto fail;
-  external_aad_len += len;
-
-  /* request_piv */
-  if ((len = oscore_cbor_put_bytes(&external_aad_ptr,
-                                   &rem_size,
-                                   cose->partial_iv.s,
-                                   cose->partial_iv.length)) == 0)
-    goto fail;
-  external_aad_len += len;
-
-  /* options */
-  /* Put integrity protected options, at present there are none. */
-  if ((len = oscore_cbor_put_bytes(&external_aad_ptr, &rem_size, NULL, 0)) == 0)
-    goto fail;
-  external_aad_len += len;
 
 #if COAP_OSCORE_GROUP_SUPPORT
   if (mode != OSCORE_MODE_SINGLE) {
-    /* request_kid_context */
-    external_aad_len += oscore_cbor_put_bytes(&external_aad_ptr,
-                                              &rem_size,
-                                              ctx->id_context->s,
-                                              ctx->id_context->length);
-    /* OSCORE_option */
-    external_aad_len += oscore_cbor_put_bytes(&external_aad_ptr,
-                                              &rem_size,
-                                              oscore_option,
-                                              oscore_option_len);
-    /* sender_cred */
-    if (sender_cred->cred_type == OSCORE_AUTH_CRED_CCS) {
-      external_aad_len += oscore_cbor_put_bytes(&external_aad_ptr,
-                                                &rem_size,
-                                                sender_cred->auth_cred->s,
-                                                sender_cred->auth_cred->length);
-    } else {
-      external_aad_len += oscore_cbor_put_bytes(&external_aad_ptr,
-                                                &rem_size,
-                                                sender_cred->pub_der->s,
-                                                sender_cred->pub_der->length);
+    const coap_bin_const_t *id = ctx->id_context;
+
+    if (!oscore_cbor_put_bytes(&p, &rem, id ? id->s : NULL, id ? id->length : 0, &len) ||
+        !oscore_cbor_put_bytes(&p, &rem, oscore_option, oscore_option_len, &len) ||
+        !put_cred(&p, &rem, sender_cred, &len))
+      goto fail;
+    if (ctx->gm_cred) {
+      if (!put_cred(&p, &rem, ctx->gm_cred, &len))
+        goto fail;
+    } else if (!oscore_cbor_put_nil(&p, &rem, &len)) {
+      goto fail;
     }
-    /* gm_cred */
-    if (ctx->gm_cred)
-      if (ctx->gm_cred->cred_type == OSCORE_AUTH_CRED_CCS) {
-        external_aad_len +=
-            oscore_cbor_put_bytes(&external_aad_ptr,
-                                  &rem_size,
-                                  ctx->gm_cred->auth_cred->s,
-                                  ctx->gm_cred->auth_cred->length);
-      } else {
-        external_aad_len +=
-            oscore_cbor_put_bytes(&external_aad_ptr,
-                                  &rem_size,
-                                  ctx->gm_cred->pub_der->s,
-                                  ctx->gm_cred->pub_der->length);
-      } else
-      external_aad_len += oscore_cbor_put_nil(&external_aad_ptr, &rem_size);
   }
 #endif /* COAP_OSCORE_GROUP_SUPPORT */
-  return external_aad_len;
+  return len;
 
 fail:
-  coap_log_info("oscore_prepare_e_aad: Buffer size too small: %" PRIuS "\n", external_aad_size);
+  coap_log_info("oscore_prepare_e_aad: Cannot encode external AAD in %" PRIuS " bytes\n",
+                external_aad_size);
   return 0;
 }
 
@@ -384,8 +317,8 @@ oscore_encode_option_value(uint8_t *option_buffer,
   if (cose->kid_context.length > 0 && cose->kid_context.s != NULL) {
     if (appendix_b_2) {
       /* Need to CBOR wrap kid_context - yuk! */
-      uint8_t *ptr = &option_buffer[offset+1];
-      size_t wrap_len;
+      uint8_t *ptr;
+      size_t wrap_len = 0;
 
       if (rem_space < 1)
         return -1;
@@ -393,11 +326,9 @@ oscore_encode_option_value(uint8_t *option_buffer,
          kid_context starts at option_buffer[offset+1], so take the length
          byte off rem_space before it is passed on as the space left at ptr. */
       rem_space -= 1;
-      /* rem_space is further updated by oscore_cbor_put_bytes() */
-      wrap_len = oscore_cbor_put_bytes(&ptr, &rem_space,
-                                       cose->kid_context.s,
-                                       cose->kid_context.length);
-      if (wrap_len == 0)
+      ptr = &option_buffer[offset+1];
+      if (!oscore_cbor_put_bytes(&ptr, &rem_space, cose->kid_context.s,
+                                 cose->kid_context.length, &wrap_len))
         return -1;
       option_buffer[0] |= 0x10;
       option_buffer[offset] = (uint8_t)wrap_len;
@@ -550,24 +481,16 @@ oscore_prepare_sig_structure(uint8_t *sig_ptr,
                              size_t text_len) {
   size_t sig_len = 0;
   size_t rem_size = sig_size;
-  char countersig0[] = "CounterSignature0";
+  static const char countersig0[] = "CounterSignature0";
 
-  (void)sig_size;
-  sig_len += oscore_cbor_put_array(&sig_ptr, &rem_size, 5);
-  /* 1. "CounterSignature0" */
-  sig_len += oscore_cbor_put_text(&sig_ptr,
-                                  &rem_size,
-                                  countersig0,
-                                  strlen(countersig0));
-  /* 2. Protected attributes from target structure */
-  sig_len += oscore_cbor_put_bytes(&sig_ptr, &rem_size, NULL, 0);
-  /* 3. Protected attributes from signer structure */
-  sig_len += oscore_cbor_put_bytes(&sig_ptr, &rem_size, NULL, 0);
-  /* 4. External AAD */
-  sig_len +=
-      oscore_cbor_put_bytes(&sig_ptr, &rem_size, e_aad_buffer, e_aad_len);
-  /* 5. Payload */
-  sig_len += oscore_cbor_put_bytes(&sig_ptr, &rem_size, text, text_len);
+  /* Context, two empty protected headers, external AAD and payload */
+  if (!oscore_cbor_put_array(&sig_ptr, &rem_size, 5, &sig_len) ||
+      !oscore_cbor_put_text(&sig_ptr, &rem_size, countersig0, sizeof(countersig0) - 1, &sig_len) ||
+      !oscore_cbor_put_bytes(&sig_ptr, &rem_size, NULL, 0, &sig_len) ||
+      !oscore_cbor_put_bytes(&sig_ptr, &rem_size, NULL, 0, &sig_len) ||
+      !oscore_cbor_put_bytes(&sig_ptr, &rem_size, e_aad_buffer, e_aad_len, &sig_len) ||
+      !oscore_cbor_put_bytes(&sig_ptr, &rem_size, text, text_len, &sig_len))
+    return 0;
   return sig_len;
 }
 #endif /* COAP_OSCORE_GROUP_SUPPORT */
@@ -582,40 +505,19 @@ oscore_prepare_aad(const uint8_t *external_aad_buffer,
                    size_t external_aad_len,
                    uint8_t *aad_buffer,
                    size_t aad_size) {
-  size_t ret = 0;
-  size_t len;
+  size_t len = 0;
   size_t rem_size = aad_size;
-  char encrypt0[] = "Encrypt0";
+  static const char encrypt0[] = "Encrypt0";
 
-  (void)aad_size; /* TODO */
-  /* Creating the AAD */
-  if ((len = oscore_cbor_put_array(&aad_buffer, &rem_size, 3)) == 0)
-    goto fail;
-  ret += len;
-
-  /* 1. "Encrypt0" */
-  if ((len = oscore_cbor_put_text(&aad_buffer, &rem_size, encrypt0, strlen(encrypt0))) == 0)
-    goto fail;
-  ret += len;
-
-  /* 2. Empty h'' entry */
-  if ((len = oscore_cbor_put_bytes(&aad_buffer, &rem_size, NULL, 0)) == 0)
-    goto fail;
-  ret += len;
-
-  /* 3. External AAD */
-  if ((len = oscore_cbor_put_bytes(&aad_buffer,
-                                   &rem_size,
-                                   external_aad_buffer,
-                                   external_aad_len)) == 0)
-    goto fail;
-  ret += len;
-
-  return ret;
-
-fail:
-  coap_log_info("oscore_prepare_aad: Buffer size too small: %" PRIuS "\n", aad_size);
-  return 0;
+  /* Context, empty protected header and external AAD */
+  if (!oscore_cbor_put_array(&aad_buffer, &rem_size, 3, &len) ||
+      !oscore_cbor_put_text(&aad_buffer, &rem_size, encrypt0, sizeof(encrypt0) - 1, &len) ||
+      !oscore_cbor_put_bytes(&aad_buffer, &rem_size, NULL, 0, &len) ||
+      !oscore_cbor_put_bytes(&aad_buffer, &rem_size, external_aad_buffer, external_aad_len, &len)) {
+    coap_log_info("oscore_prepare_aad: Buffer size too small: %" PRIuS "\n", aad_size);
+    return 0;
+  }
+  return len;
 }
 
 /*

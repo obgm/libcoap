@@ -818,8 +818,10 @@ coap_oscore_new_pdu_encrypted_lkd(coap_session_t *session,
     if (keystream == NULL)
       goto error;
     sig_buffer = coap_malloc_type(COAP_STRING, sig_len);
-    if (sig_buffer == NULL)
+    if (sig_buffer == NULL) {
+      coap_free_type(COAP_STRING, keystream);
       goto error;
+    }
     oscore_populate_sign(sign,
                          osc_ctx,
                          snd_ctx->sender_cred,
@@ -830,6 +832,12 @@ coap_oscore_new_pdu_encrypted_lkd(coap_session_t *session,
                                            external_aad.length,
                                            ciphertext_buffer,
                                            ciphertext_len);
+    if (sig_len == 0) {
+      coap_log_warn("OSCORE: Signature Structure Failure\n");
+      coap_free_type(COAP_STRING, sig_buffer);
+      coap_free_type(COAP_STRING, keystream);
+      goto error;
+    }
     cose_sign1_set_signature(sign,
                              ciphertext_buffer + ciphertext_len,
                              sign_size);
@@ -845,14 +853,18 @@ coap_oscore_new_pdu_encrypted_lkd(coap_session_t *session,
     ciphertext_len += sign_size;
 
     /* ENC_SIGNATURE = SIGNATURE XOR KEYSTREAM */
-    oscore_derive_keystream(osc_ctx,
-                            cose,
-                            coap_request,
-                            snd_ctx->sender_id,
-                            osc_ctx->id_context,
-                            sign_size,
-                            keystream,
-                            sign_size);
+    if (!oscore_derive_keystream(osc_ctx,
+                                 cose,
+                                 coap_request,
+                                 snd_ctx->sender_id,
+                                 osc_ctx->id_context,
+                                 sign_size,
+                                 keystream,
+                                 sign_size)) {
+      coap_log_warn("OSCORE: Keystream Derivation Failure\n");
+      coap_free_type(COAP_STRING, keystream);
+      goto error;
+    }
     for (size_t i = 0; i < sign_size; i++) {
       buffer[i] = buffer[i] ^ keystream[i];
     }
@@ -1289,8 +1301,10 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
           /* Need to CBOR unwrap kid_context */
           coap_bin_const_t kid_context;
 
-          kid_context.length = oscore_cbor_get_element_size(&ptr, &length);
-          if (kid_context.length > length)
+          if (oscore_cbor_get_next_element(&ptr, &length) != CBOR_BYTE_STRING ||
+              oscore_cbor_get_length_checked(&ptr, &length,
+                                             &kid_context.length) != 0 ||
+              kid_context.length != length)
             goto error;
           /* This has to fit into an OSCORE option max 255.
            * Initial byte, kid_context size, partial IV size and kid size have to be there
@@ -1415,8 +1429,10 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
           /* Need to CBOR unwrap kid_context */
           coap_bin_const_t kid_context;
 
-          kid_context.length = oscore_cbor_get_element_size(&ptr, &length);
-          if (kid_context.length > length)
+          if (oscore_cbor_get_next_element(&ptr, &length) != CBOR_BYTE_STRING ||
+              oscore_cbor_get_length_checked(&ptr, &length,
+                                             &kid_context.length) != 0 ||
+              kid_context.length != length)
             goto error;
           /* This has to fit into an OSCORE option max 255.
            * Initial byte, kid_context size, partial IV size and kid size have to be there
@@ -1819,7 +1835,16 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
     int sign_res;
     uint8_t *keystream = coap_malloc_type(COAP_STRING, sign_size);
 
+    if (keystream == NULL) {
+      oscore_replay_restore(&replay_saved, rcp_ctx);
+      goto error;
+    }
     sig_buffer = coap_malloc_type(COAP_STRING, sig_len);
+    if (sig_buffer == NULL) {
+      coap_free_type(COAP_STRING, keystream);
+      oscore_replay_restore(&replay_saved, rcp_ctx);
+      goto error;
+    }
     oscore_populate_sign(sign, osc_ctx, rcp_ctx->rem_cred, NULL);
     sig_len = oscore_prepare_sig_structure(sig_buffer,
                                            sig_len,
@@ -1827,19 +1852,31 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
                                            external_aad.length,
                                            st_encrypt,
                                            encrypt_len);
-    assert(external_aad.length + encrypt_len + 30 > sig_len);
+    if (sig_len == 0) {
+      coap_log_warn("OSCORE: Signature Structure Failure\n");
+      coap_free_type(COAP_STRING, sig_buffer);
+      coap_free_type(COAP_STRING, keystream);
+      oscore_replay_restore(&replay_saved, rcp_ctx);
+      goto error;
+    }
     cose_sign1_set_signature(sign, st_signature, sign_size);
     cose_sign1_set_ciphertext(sign, sig_buffer, sig_len);
 
     /* SIGNATURE = ENC_SIGNATURE XOR KEYSTREAM */
-    oscore_derive_keystream(osc_ctx,
-                            cose,
-                            coap_request,
-                            rcp_ctx->recipient_id,
-                            osc_ctx->id_context,
-                            sign_size,
-                            keystream,
-                            sign_size);
+    if (!oscore_derive_keystream(osc_ctx,
+                                 cose,
+                                 coap_request,
+                                 rcp_ctx->recipient_id,
+                                 osc_ctx->id_context,
+                                 sign_size,
+                                 keystream,
+                                 sign_size)) {
+      coap_log_warn("OSCORE: Keystream Derivation Failure\n");
+      coap_free_type(COAP_STRING, sig_buffer);
+      coap_free_type(COAP_STRING, keystream);
+      oscore_replay_restore(&replay_saved, rcp_ctx);
+      goto error;
+    }
     for (size_t i = 0; i < sign_size; i++) {
       st_signature[i] = st_signature[i] ^ keystream[i];
     }
@@ -2394,7 +2431,7 @@ coap_crypto_read_ccs_public_cred(coap_bin_const_t *binary,
   size_t map_count_n;
   size_t map_count_o;
   size_t elem_size;
-  int8_t  elem = oscore_cbor_get_next_element(&data, &data_len);
+  uint8_t elem = oscore_cbor_get_next_element(&data, &data_len);
   coap_crypto_cred_t *local = NULL;
 
   if (elem != CBOR_MAP)
@@ -2405,8 +2442,8 @@ coap_crypto_read_ccs_public_cred(coap_bin_const_t *binary,
     goto error;
   memset(local, 0, sizeof(coap_crypto_cred_t));
 
-  map_count_m = oscore_cbor_get_element_size(&data, &data_len);
-  if (map_count_m > data_len)
+  if (oscore_cbor_get_length_checked(&data, &data_len, &map_count_m) != 0 ||
+      map_count_m > data_len / 2)
     goto error;
   for (m = 0; m < map_count_m; m++) {
     ok = oscore_cbor_get_number(&data, &data_len, &mm);
@@ -2420,8 +2457,8 @@ coap_crypto_read_ccs_public_cred(coap_bin_const_t *binary,
       elem = oscore_cbor_get_next_element(&data, &data_len);
       if (elem != CBOR_TEXT_STRING)
         goto error;
-      elem_size = oscore_cbor_get_element_size(&data, &data_len);
-      if (elem_size > data_len)
+      if (oscore_cbor_get_length_checked(&data, &data_len, &elem_size) != 0 ||
+          elem_size > data_len)
         goto error;
       data += elem_size;
       data_len -= elem_size;
@@ -2429,21 +2466,38 @@ coap_crypto_read_ccs_public_cred(coap_bin_const_t *binary,
     case 4: /* Expiration Time */
     case 5: /* Not Before */
     case 6: /* Issued At */
-      /* integer or floating-point number */
+      /* integer or floating-point number (RFC 8392 NumericDate) */
       elem = oscore_cbor_get_next_element(&data, &data_len);
-      if (elem != CBOR_UNSIGNED_INTEGER && elem != CBOR_FLOATING_POINT)
+      if (elem == CBOR_UNSIGNED_INTEGER || elem == CBOR_NEGATIVE_INTEGER) {
+        uint64_t ts_val = 0;
+        if (oscore_cbor_get_element_size_checked(&data, &data_len, &ts_val) != 0)
+          goto error;
+      } else if (elem == CBOR_FLOATING_POINT) {
+        uint8_t ai = data[0] & 0x1f;
+        size_t float_len;
+        if (ai == 0x19)
+          float_len = 3;
+        else if (ai == 0x1a)
+          float_len = 5;
+        else if (ai == 0x1b)
+          float_len = 9;
+        else
+          goto error;
+        if (data_len < float_len)
+          goto error;
+        data += float_len;
+        data_len -= float_len;
+      } else {
         goto error;
-      elem_size = oscore_cbor_get_element_size(&data, &data_len);
-      if (elem_size > data_len)
-        goto error;
+      }
       break;
     case 7: /* CWT ID */
       /* byte string */
       elem = oscore_cbor_get_next_element(&data, &data_len);
       if (elem != CBOR_BYTE_STRING)
         goto error;
-      elem_size = oscore_cbor_get_element_size(&data, &data_len);
-      if (elem_size > data_len)
+      if (oscore_cbor_get_length_checked(&data, &data_len, &elem_size) != 0 ||
+          elem_size > data_len)
         goto error;
       data += elem_size;
       data_len -= elem_size;
@@ -2453,8 +2507,8 @@ coap_crypto_read_ccs_public_cred(coap_bin_const_t *binary,
       elem = oscore_cbor_get_next_element(&data, &data_len);
       if (elem != CBOR_MAP)
         goto error;
-      map_count_n = oscore_cbor_get_element_size(&data, &data_len);
-      if (map_count_n > data_len)
+      if (oscore_cbor_get_length_checked(&data, &data_len, &map_count_n) != 0 ||
+          map_count_n > data_len / 2)
         goto error;
       for (n = 0; n < map_count_n; n++) {
         ok = oscore_cbor_get_number(&data, &data_len, &nn);
@@ -2466,8 +2520,8 @@ coap_crypto_read_ccs_public_cred(coap_bin_const_t *binary,
           elem = oscore_cbor_get_next_element(&data, &data_len);
           if (elem != CBOR_MAP)
             goto error;
-          map_count_o = oscore_cbor_get_element_size(&data, &data_len);
-          if (map_count_o > data_len)
+          if (oscore_cbor_get_length_checked(&data, &data_len, &map_count_o) != 0 ||
+              map_count_o > data_len / 2)
             goto error;
           for (o = 0; o < map_count_o; o++) {
             ok = oscore_cbor_get_number(&data, &data_len, &oo);
@@ -2496,8 +2550,8 @@ coap_crypto_read_ccs_public_cred(coap_bin_const_t *binary,
               elem = oscore_cbor_get_next_element(&data, &data_len);
               if (elem != CBOR_BYTE_STRING)
                 goto error;
-              elem_size = oscore_cbor_get_element_size(&data, &data_len);
-              if (elem_size > data_len)
+              if (oscore_cbor_get_length_checked(&data, &data_len, &elem_size) != 0 ||
+                  elem_size > data_len)
                 goto error;
               /* Duplicates not on */
               if (local->pub_raw)

@@ -2724,6 +2724,41 @@ t_cbor_large_value(void) {
 }
 
 #if COAP_OSCORE_GROUP_SUPPORT
+static void
+t_oscore_group_external_aad(void) {
+  static const uint8_t expected[] = {
+    0x89, 0x01, 0x84, 0x0a, 0xf6, 0x26, 0xf6, /* version and algorithms */
+    0x41, 'K', 0x41, 0x01, 0x40,              /* request KID, PIV and options */
+    0x41, 'G', 0x41, 0x20,                    /* KID context and OSCORE option */
+    0x41, 0xa0, 0xf6                          /* sender credential and absent GM */
+  };
+  static const uint8_t option[] = { 0x20 };
+  static const uint8_t data[] = { 0xa0 };
+  coap_bin_const_t kid = { 1, (const uint8_t *)"K" };
+  coap_bin_const_t piv = { 1, (const uint8_t *)"\x01" };
+  coap_bin_const_t id = { 1, (const uint8_t *)"G" };
+  coap_bin_const_t ccs = { sizeof(data), data };
+  coap_crypto_cred_t sender = { 0 };
+  oscore_ctx_t group = { 0 };
+  cose_encrypt0_t cose[1];
+  uint8_t out[sizeof(expected)] = { 0 };
+
+  cose_encrypt0_init(cose);
+  cose_encrypt0_set_key_id(cose, &kid);
+  cose_encrypt0_set_partial_iv(cose, &piv);
+  group.id_context = &id;
+  group.aead_alg = COSE_ALGORITHM_AES_CCM_16_64_128;
+  group.alg_signature = COSE_ALGORITHM_ES256;
+  sender.cred_type = OSCORE_AUTH_CRED_CCS;
+  sender.auth_cred = &ccs;
+
+  CU_ASSERT(oscore_prepare_e_aad(&group, cose, option, sizeof(option), &sender,
+                                 OSCORE_MODE_GROUP, out, sizeof(out) - 1) == 0);
+  CU_ASSERT(oscore_prepare_e_aad(&group, cose, option, sizeof(option), &sender,
+                                 OSCORE_MODE_GROUP, out, sizeof(out)) == sizeof(expected));
+  CU_ASSERT(memcmp(out, expected, sizeof(expected)) == 0);
+}
+
 /*
  * The Group OSCORE Countersignature0 structure has to cover the whole
  * ciphertext.  A payload of 64 KiB or more must still be carried in full,
@@ -2856,10 +2891,41 @@ t_cbor_strip_truncated_and_depth(void) {
 }
 
 static void
+t_cbor_put_sequence(void) {
+  /* Tag 1000 on [true, false, null, -25, 65536, {"k": h'0102'}] */
+  static const uint8_t expected[] = {
+    0xd9, 0x03, 0xe8, 0x86, 0xf5, 0xf4, 0xf6, 0x38, 0x18,
+    0x1a, 0x00, 0x01, 0x00, 0x00, 0xa1, 0x61, 'k', 0x42, 0x01, 0x02
+  };
+  static const uint8_t bytes[] = { 0x01, 0x02 };
+  uint8_t buf[sizeof(expected)] = { 0 };
+  uint8_t *p = buf;
+  size_t rem = sizeof(buf);
+  size_t used = 0;
+
+  CU_ASSERT(oscore_cbor_put_tag(&p, &rem, 1000, &used) == 1);
+  CU_ASSERT(used == 3);
+  CU_ASSERT(oscore_cbor_put_array(&p, &rem, 6, &used) == 1);
+  CU_ASSERT(oscore_cbor_put_true(&p, &rem, &used) == 1);
+  CU_ASSERT(oscore_cbor_put_false(&p, &rem, &used) == 1);
+  CU_ASSERT(oscore_cbor_put_nil(&p, &rem, &used) == 1);
+  CU_ASSERT(oscore_cbor_put_negative(&p, &rem, 25, &used) == 1);
+  CU_ASSERT(oscore_cbor_put_unsigned(&p, &rem, 65536, &used) == 1);
+  CU_ASSERT(oscore_cbor_put_map(&p, &rem, 1, &used) == 1);
+  CU_ASSERT(oscore_cbor_put_text(&p, &rem, "k", 1, &used) == 1);
+  CU_ASSERT(oscore_cbor_put_bytes(&p, &rem, bytes, sizeof(bytes), &used) == 1);
+  CU_ASSERT(used == sizeof(expected));
+  CU_ASSERT(p == buf + sizeof(buf));
+  CU_ASSERT(rem == 0);
+  CU_ASSERT(memcmp(buf, expected, sizeof(expected)) == 0);
+}
+
+static void
 t_cbor_put_bounds_and_edge_cases(void) {
   uint8_t *heap_end = (uint8_t *)malloc(1);
   uint8_t *p;
   size_t rem;
+  size_t used = 0;
   uint8_t buf[32];
   const uint8_t *rp;
   size_t rlen;
@@ -2873,47 +2939,58 @@ t_cbor_put_bounds_and_edge_cases(void) {
   /* Zero-capacity buffer at exact heap boundary: every put_* must return 0 */
   p = heap_end + 1;
   rem = 0;
-  CU_ASSERT(oscore_cbor_put_nil(&p, &rem) == 0);
-  CU_ASSERT(oscore_cbor_put_true(&p, &rem) == 0);
-  CU_ASSERT(oscore_cbor_put_false(&p, &rem) == 0);
-  CU_ASSERT(oscore_cbor_put_unsigned(&p, &rem, 0) == 0);
-  CU_ASSERT(oscore_cbor_put_number(&p, &rem, -1) == 0);
-  CU_ASSERT(oscore_cbor_put_negative(&p, &rem, 1) == 0);
-  CU_ASSERT(oscore_cbor_put_simple_value(&p, &rem, 20) == 0);
-  CU_ASSERT(oscore_cbor_put_tag(&p, &rem, 1) == 0);
-  CU_ASSERT(oscore_cbor_put_array(&p, &rem, 5) == 0);
-  CU_ASSERT(oscore_cbor_put_map(&p, &rem, 2) == 0);
-  CU_ASSERT(oscore_cbor_put_bytes(&p, &rem, NULL, 0) == 0);
-  CU_ASSERT(oscore_cbor_put_text(&p, &rem, NULL, 0) == 0);
+  CU_ASSERT(oscore_cbor_put_nil(&p, &rem, &used) == 0);
+  CU_ASSERT(oscore_cbor_put_true(&p, &rem, &used) == 0);
+  CU_ASSERT(oscore_cbor_put_false(&p, &rem, &used) == 0);
+  CU_ASSERT(oscore_cbor_put_unsigned(&p, &rem, 0, &used) == 0);
+  CU_ASSERT(oscore_cbor_put_number(&p, &rem, -1, &used) == 0);
+  CU_ASSERT(oscore_cbor_put_negative(&p, &rem, 1, &used) == 0);
+  CU_ASSERT(oscore_cbor_put_simple_value(&p, &rem, 20, &used) == 0);
+  CU_ASSERT(oscore_cbor_put_tag(&p, &rem, 1, &used) == 0);
+  CU_ASSERT(oscore_cbor_put_array(&p, &rem, 5, &used) == 0);
+  CU_ASSERT(oscore_cbor_put_map(&p, &rem, 2, &used) == 0);
+  CU_ASSERT(oscore_cbor_put_bytes(&p, &rem, NULL, 0, &used) == 0);
+  CU_ASSERT(oscore_cbor_put_text(&p, &rem, NULL, 0, &used) == 0);
   CU_ASSERT(p == heap_end + 1);
   CU_ASSERT(rem == 0);
+  CU_ASSERT(used == 0);
   free(heap_end);
 
-  /* Partial overflow in put_text / put_bytes must roll back cursor atomically */
+  /* A header that fits without its payload must not be written. */
   p = buf;
   rem = 4;
-  CU_ASSERT(oscore_cbor_put_text(&p, &rem, "hello world", 11) == 0);
-  CU_ASSERT(p == buf);
-  CU_ASSERT(rem == 4);
-  CU_ASSERT(oscore_cbor_put_bytes(&p, &rem, (const uint8_t *)"hello world", 11) == 0);
-  CU_ASSERT(p == buf);
-  CU_ASSERT(rem == 4);
+  used = 7;
+  buf[0] = 0xa5;
+  CU_ASSERT(oscore_cbor_put_text(&p, &rem, "hello world", 11, &used) == 0);
+  CU_ASSERT(p == buf && rem == 4 && used == 7 && buf[0] == 0xa5);
+  CU_ASSERT(oscore_cbor_put_bytes(&p, &rem, (const uint8_t *)"hello world", 11, &used) == 0);
+  CU_ASSERT(p == buf && rem == 4 && used == 7 && buf[0] == 0xa5);
+
+  /* The byte count must not wrap even if the buffer has room. */
+  used = SIZE_MAX - 1;
+  CU_ASSERT(oscore_cbor_put_unsigned(&p, &rem, 24, &used) == 0);
+  CU_ASSERT(p == buf && rem == 4 && used == SIZE_MAX - 1 && buf[0] == 0xa5);
 
   /* Empty text/bytes with NULL pointer succeeds; non-empty NULL fails */
   p = buf;
   rem = sizeof(buf);
-  CU_ASSERT(oscore_cbor_put_text(&p, &rem, NULL, 0) == 1);
+  used = 0;
+  CU_ASSERT(oscore_cbor_put_text(&p, &rem, NULL, 0, &used) == 1);
   CU_ASSERT(buf[0] == 0x60);
-  CU_ASSERT(oscore_cbor_put_bytes(&p, &rem, NULL, 0) == 1);
+  CU_ASSERT(oscore_cbor_put_bytes(&p, &rem, NULL, 0, &used) == 1);
   CU_ASSERT(buf[1] == 0x40);
-  CU_ASSERT(oscore_cbor_put_text(&p, &rem, NULL, 3) == 0);
-  CU_ASSERT(oscore_cbor_put_bytes(&p, &rem, NULL, 3) == 0);
+  CU_ASSERT(oscore_cbor_put_text(&p, &rem, NULL, 3, &used) == 0);
+  CU_ASSERT(oscore_cbor_put_bytes(&p, &rem, NULL, 3, &used) == 0);
+  CU_ASSERT(p == buf + 2 && rem == sizeof(buf) - 2 && used == 2);
 
   /* INT64_MIN and INT64_MAX round-trip without UB */
   p = buf;
   rem = sizeof(buf);
-  CU_ASSERT(oscore_cbor_put_number(&p, &rem, INT64_MIN) == 9);
-  CU_ASSERT(oscore_cbor_put_number(&p, &rem, INT64_MAX) == 9);
+  used = 0;
+  CU_ASSERT(oscore_cbor_put_number(&p, &rem, INT64_MIN, &used) == 1);
+  CU_ASSERT(used == 9);
+  CU_ASSERT(oscore_cbor_put_number(&p, &rem, INT64_MAX, &used) == 1);
+  CU_ASSERT(used == 18);
   rp = buf;
   rlen = (size_t)(p - buf);
   CU_ASSERT(oscore_cbor_get_number(&rp, &rlen, &num) == 0);
@@ -2925,11 +3002,14 @@ t_cbor_put_bounds_and_edge_cases(void) {
   /* Non-positive magnitude for put_negative and reserved simple values fail */
   p = buf;
   rem = sizeof(buf);
-  CU_ASSERT(oscore_cbor_put_negative(&p, &rem, 0) == 0);
-  CU_ASSERT(oscore_cbor_put_negative(&p, &rem, INT64_MIN) == 0);
-  CU_ASSERT(oscore_cbor_put_simple_value(&p, &rem, 24) == 0);
-  CU_ASSERT(oscore_cbor_put_simple_value(&p, &rem, 31) == 0);
-  CU_ASSERT(oscore_cbor_put_simple_value(&p, &rem, 32) == 2);
+  used = 0;
+  CU_ASSERT(oscore_cbor_put_negative(&p, &rem, 0, &used) == 0);
+  CU_ASSERT(oscore_cbor_put_negative(&p, &rem, INT64_MIN, &used) == 0);
+  CU_ASSERT(oscore_cbor_put_simple_value(&p, &rem, 24, &used) == 0);
+  CU_ASSERT(oscore_cbor_put_simple_value(&p, &rem, 31, &used) == 0);
+  CU_ASSERT(p == buf && rem == sizeof(buf) && used == 0);
+  CU_ASSERT(oscore_cbor_put_simple_value(&p, &rem, 32, &used) == 1);
+  CU_ASSERT(used == 2);
   rp = buf;
   rlen = 2;
   CU_ASSERT(oscore_cbor_get_simple_value(&rp, &rlen, &simple) == 0);
@@ -2996,6 +3076,44 @@ t_cbor_decode_checked_and_eof(void) {
   CU_ASSERT(oscore_cbor_get_string_array(&p, &len, &arr, &arr_len) == 0);
   CU_ASSERT(arr_len == 0);
   coap_free_type(COAP_STRING, arr);
+}
+
+static void
+t_cbor_caller_bounds(void) {
+  cose_encrypt0_t cose[1];
+  uint8_t cipher[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+  uint8_t out[16];
+  size_t len = 0;
+  uint8_t *params;
+
+  cose_encrypt0_init(cose);
+  cose_encrypt0_set_ciphertext(cose, cipher, sizeof(cipher));
+  /* Needs 1 (array) + 1 (empty bstr) + 1 (bstr hdr) + 8 (cipher) = 11 bytes */
+  CU_ASSERT(cose_encrypt0_encode(cose, out, 5) == 0);
+  CU_ASSERT(cose_encrypt0_encode(cose, out, 10) == 0);
+  CU_ASSERT(cose_encrypt0_encode(cose, out, 11) == 11);
+
+  params = oscore_cs_params(1, 2, &len);
+  CU_ASSERT_PTR_NOT_NULL(params);
+  CU_ASSERT(len == 6);
+  coap_free_type(COAP_STRING, params);
+
+  params = oscore_cs_key_params(COSE_CURVE_ED25519, 1, &len);
+  CU_ASSERT_PTR_NOT_NULL(params);
+  CU_ASSERT(len == 3);
+  coap_free_type(COAP_STRING, params);
+
+#if COAP_OSCORE_GROUP_SUPPORT
+  {
+    uint8_t sig_buf[64];
+    uint8_t aad[4] = { 0xaa, 0xbb, 0xcc, 0xdd };
+    CU_ASSERT(oscore_prepare_sig_structure(sig_buf, 10, aad, sizeof(aad),
+                                           cipher, sizeof(cipher)) == 0);
+    CU_ASSERT(oscore_prepare_sig_structure(sig_buf, sizeof(sig_buf),
+                                           aad, sizeof(aad),
+                                           cipher, sizeof(cipher)) > 0);
+  }
+#endif /* COAP_OSCORE_GROUP_SUPPORT */
 }
 
 /*
@@ -4118,11 +4236,14 @@ t_init_oscore_tests(void) {
     OSCORE_TEST(t_cbor_large_container_count);
     OSCORE_TEST(t_cbor_large_value);
 #if COAP_OSCORE_GROUP_SUPPORT
+    OSCORE_TEST(t_oscore_group_external_aad);
     OSCORE_TEST(t_oscore_sig_structure_large);
 #endif /* COAP_OSCORE_GROUP_SUPPORT */
     OSCORE_TEST(t_cbor_strip_truncated_and_depth);
+    OSCORE_TEST(t_cbor_put_sequence);
     OSCORE_TEST(t_cbor_put_bounds_and_edge_cases);
     OSCORE_TEST(t_cbor_decode_checked_and_eof);
+    OSCORE_TEST(t_cbor_caller_bounds);
 
     OSCORE_TEST(t_oscore_option_b_2_wrap);
     OSCORE_TEST(t_oscore_aead_alg_16_64_256);

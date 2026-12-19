@@ -76,35 +76,59 @@ extern "C" {
 #define CBOR_TRUE  21
 #define CBOR_NULL  22
 
-size_t oscore_cbor_put_nil(uint8_t **buffer, size_t *buf_size);
+/**
+ * @name CBOR encoders
+ *
+ * Each encoder returns @c 1 on success, advances @p buffer, reduces
+ * @p buf_size and adds the number of bytes written to @p used. Initialize
+ * @p used to zero before the first call in a sequence. On failure it returns
+ * @c 0 and leaves the buffer and all three arguments unchanged.
+ * @{
+ */
+int oscore_cbor_put_nil(uint8_t **buffer, size_t *buf_size, size_t *used);
 
-size_t oscore_cbor_put_true(uint8_t **buffer, size_t *buf_size);
+int oscore_cbor_put_true(uint8_t **buffer, size_t *buf_size, size_t *used);
 
-size_t oscore_cbor_put_false(uint8_t **buffer, size_t *buf_size);
+int oscore_cbor_put_false(uint8_t **buffer, size_t *buf_size, size_t *used);
 
-size_t oscore_cbor_put_text(uint8_t **buffer,
-                            size_t *buf_size,
-                            const char *text,
-                            size_t text_len);
+int oscore_cbor_put_text(uint8_t **buffer,
+                         size_t *buf_size,
+                         const char *text,
+                         size_t text_len,
+                         size_t *used);
 
-size_t oscore_cbor_put_array(uint8_t **buffer, size_t *buf_size, size_t elements);
+int oscore_cbor_put_array(uint8_t **buffer, size_t *buf_size, size_t elements, size_t *used);
 
-size_t oscore_cbor_put_bytes(uint8_t **buffer,
-                             size_t *buf_size,
-                             const uint8_t *bytes,
-                             size_t bytes_len);
+int oscore_cbor_put_bytes(uint8_t **buffer,
+                          size_t *buf_size,
+                          const uint8_t *bytes,
+                          size_t bytes_len,
+                          size_t *used);
 
-size_t oscore_cbor_put_map(uint8_t **buffer, size_t *buf_size, size_t elements);
+int oscore_cbor_put_map(uint8_t **buffer, size_t *buf_size, size_t elements, size_t *used);
 
-size_t oscore_cbor_put_number(uint8_t **buffer, size_t *buf_size, int64_t value);
+/**
+ * Encode a signed integer in CBOR.
+ *
+ * @param buffer   Output cursor, advanced past the number on success.
+ * @param buf_size Remaining capacity, reduced by the encoded size on success.
+ * @param value    Number to encode, which may be negative.
+ * @param used     Running byte count, incremented by the encoded size on success.
+ *
+ * @return @c 1 on success or @c 0 on failure, leaving @p buffer, @p buf_size
+ *         and @p used unchanged on failure.
+ */
+int oscore_cbor_put_number(uint8_t **buffer, size_t *buf_size, int64_t value, size_t *used);
 
-size_t oscore_cbor_put_simple_value(uint8_t **buffer, size_t *buf_size, uint8_t value);
+int oscore_cbor_put_simple_value(uint8_t **buffer, size_t *buf_size, uint8_t value, size_t *used);
 
-size_t oscore_cbor_put_unsigned(uint8_t **buffer, size_t *buf_size, uint64_t value);
+int oscore_cbor_put_unsigned(uint8_t **buffer, size_t *buf_size, uint64_t value, size_t *used);
 
-size_t oscore_cbor_put_tag(uint8_t **buffer, size_t *buf_size, uint64_t value);
+int oscore_cbor_put_tag(uint8_t **buffer, size_t *buf_size, uint64_t value, size_t *used);
 
-size_t oscore_cbor_put_negative(uint8_t **buffer, size_t *buf_size, int64_t value);
+/** Encode the negative integer whose positive magnitude is @p value. */
+int oscore_cbor_put_negative(uint8_t **buffer, size_t *buf_size, int64_t value, size_t *used);
+/** @} */
 
 uint8_t oscore_cbor_get_next_element(const uint8_t **buffer, size_t *buf_size);
 

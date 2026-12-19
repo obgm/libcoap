@@ -328,15 +328,11 @@ cose_key_len(cose_alg_t cose_alg) {
 size_t
 cose_encrypt0_encode(cose_encrypt0_t *ptr, uint8_t *buffer, size_t buf_len) {
   size_t ret = 0;
-  size_t rem_size = buf_len;
 
-  ret += oscore_cbor_put_array(&buffer, &rem_size, 3);
-  ret += oscore_cbor_put_bytes(&buffer, &rem_size, NULL, 0);
-  /* ret += cose encode attributyes */
-  ret += oscore_cbor_put_bytes(&buffer,
-                               &rem_size,
-                               ptr->ciphertext.s,
-                               ptr->ciphertext.length);
+  if (!oscore_cbor_put_array(&buffer, &buf_len, 3, &ret) ||
+      !oscore_cbor_put_bytes(&buffer, &buf_len, NULL, 0, &ret) ||
+      !oscore_cbor_put_bytes(&buffer, &buf_len, ptr->ciphertext.s, ptr->ciphertext.length, &ret))
+    return 0;
   return ret;
 }
 
