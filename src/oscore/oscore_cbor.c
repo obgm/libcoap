@@ -61,18 +61,24 @@ util_write_byte(uint8_t **buffer, size_t *buf_size, uint8_t value) {
 
 size_t
 oscore_cbor_put_nil(uint8_t **buffer, size_t *buf_size) {
+  if (*buf_size < 1)
+    return 0;
   util_write_byte(buffer, buf_size, 0xF6);
   return 1;
 }
 
 size_t
 oscore_cbor_put_true(uint8_t **buffer, size_t *buf_size) {
+  if (*buf_size < 1)
+    return 0;
   util_write_byte(buffer, buf_size, 0xF5);
   return 1;
 }
 
 size_t
 oscore_cbor_put_false(uint8_t **buffer, size_t *buf_size) {
+  if (*buf_size < 1)
+    return 0;
   util_write_byte(buffer, buf_size, 0xF4);
   return 1;
 }
@@ -84,11 +90,17 @@ oscore_cbor_put_text(uint8_t **buffer,
                      size_t text_len) {
   uint8_t *pt = *buffer;
   size_t nb = oscore_cbor_put_unsigned(buffer, buf_size, text_len);
-  if (*buf_size < text_len)
-    return nb;
+  if (nb == 0)
+    return 0;
+  if (*buf_size < text_len) {
+    *buffer = pt;
+    *buf_size += nb;
+    return 0;
+  }
   (*buf_size) -= text_len;
   *pt = (*pt | 0x60);
-  memcpy(*buffer, text, text_len);
+  if (text_len)
+    memcpy(*buffer, text, text_len);
   (*buffer) += text_len;
   return nb + text_len;
 }
@@ -97,6 +109,8 @@ size_t
 oscore_cbor_put_array(uint8_t **buffer, size_t *buf_size, size_t elements) {
   uint8_t *pt = *buffer;
   size_t nb = oscore_cbor_put_unsigned(buffer, buf_size, elements);
+  if (nb == 0)
+    return 0;
   *pt = (*pt | 0x80);
   return nb;
 }
@@ -108,8 +122,13 @@ oscore_cbor_put_bytes(uint8_t **buffer,
                       size_t bytes_len) {
   uint8_t *pt = *buffer;
   size_t nb = oscore_cbor_put_unsigned(buffer, buf_size, bytes_len);
-  if (*buf_size < bytes_len)
+  if (nb == 0)
     return 0;
+  if (*buf_size < bytes_len) {
+    *buffer = pt;
+    *buf_size += nb;
+    return 0;
+  }
   (*buf_size) -= bytes_len;
   *pt = (*pt | 0x40);
   if (bytes_len)
@@ -122,16 +141,25 @@ size_t
 oscore_cbor_put_map(uint8_t **buffer, size_t *buf_size, size_t elements) {
   uint8_t *pt = *buffer;
   size_t nb = oscore_cbor_put_unsigned(buffer, buf_size, elements);
+  if (nb == 0)
+    return 0;
   *pt = (*pt | 0xa0);
   return nb;
 }
 
 size_t
 oscore_cbor_put_number(uint8_t **buffer, size_t *buf_size, int64_t value) {
-  if (value < 0)
-    return oscore_cbor_put_negative(buffer, buf_size, -value);
-  else
-    return oscore_cbor_put_unsigned(buffer, buf_size, value);
+  if (value < 0) {
+    uint64_t neg = (uint64_t)(-(value + 1));
+    uint8_t *pt = *buffer;
+    size_t nb = oscore_cbor_put_unsigned(buffer, buf_size, neg);
+    if (nb == 0)
+      return 0;
+    *pt = (*pt | 0x20);
+    return nb;
+  } else {
+    return oscore_cbor_put_unsigned(buffer, buf_size, (uint64_t)value);
+  }
 }
 
 size_t
@@ -140,6 +168,8 @@ oscore_cbor_put_simple_value(uint8_t **buffer,
                              uint8_t value) {
   uint8_t *pt = *buffer;
   size_t nb = oscore_cbor_put_unsigned(buffer, buf_size, value);
+  if (nb == 0)
+    return 0;
   *pt = (*pt | 0xe0);
   return nb;
 }
@@ -148,15 +178,21 @@ size_t
 oscore_cbor_put_tag(uint8_t **buffer, size_t *buf_size, uint64_t value) {
   uint8_t *pt = *buffer;
   size_t nb = oscore_cbor_put_unsigned(buffer, buf_size, value);
+  if (nb == 0)
+    return 0;
   *pt = (*pt | 0xc0);
   return nb;
 }
 
 size_t
 oscore_cbor_put_negative(uint8_t **buffer, size_t *buf_size, int64_t value) {
+  if (value <= 0)
+    return 0;
   value--;
   uint8_t *pt = *buffer;
-  size_t nb = oscore_cbor_put_unsigned(buffer, buf_size, value);
+  size_t nb = oscore_cbor_put_unsigned(buffer, buf_size, (uint64_t)value);
+  if (nb == 0)
+    return 0;
   *pt = (*pt | 0x20);
   return nb;
 }
@@ -341,36 +377,69 @@ oscore_cbor_get_array(const uint8_t **buffer, size_t *buf_len, uint8_t *arr, siz
 /* oscore_cbor_get_string_array
  * fills the the size and the array from the cbor element
  */
+#define OSCORE_CBOR_MAX_DEPTH 64
+
 uint8_t
 oscore_cbor_get_string_array(const uint8_t **data, size_t *buf_len,
                              uint8_t **result,
                              size_t *len) {
+  const uint8_t *st_data = *data;
+  size_t st_buf_len = *buf_len;
+  uint8_t elem;
+  uint8_t control;
+  size_t header_len;
+  uint64_t elem_size;
+  void *rs;
 
-  uint8_t elem = oscore_cbor_get_next_element(data, buf_len);
-  *len = oscore_cbor_get_element_size(data, buf_len);
-  if (*len > *buf_len)
-    return 1;
   *result = NULL;
-  void *rs = coap_malloc_type(COAP_STRING, *len);
+  *len = 0;
+  if (*buf_len == 0)
+    return 1;
+  elem = oscore_cbor_get_next_element(data, buf_len);
+  if (elem != CBOR_TEXT_STRING && elem != CBOR_BYTE_STRING)
+    return 1;
+  control = get_byte(data, buf_len) & 0x1f;
+  if (control < 0x18) {
+    header_len = 1;
+  } else if (control < 0x1c) {
+    header_len = (size_t)1 + ((size_t)1 << (control & 0x3));
+  } else {
+    return 1;
+  }
+  if (*buf_len < header_len)
+    return 1;
+  elem_size = oscore_cbor_get_element_size(data, buf_len);
+  if (elem_size > *buf_len) {
+    *data = st_data;
+    *buf_len = st_buf_len;
+    return 1;
+  }
+  *len = (size_t)elem_size;
+  rs = coap_malloc_type(COAP_STRING, *len);
+  if (*len > 0 && rs == NULL) {
+    *data = st_data;
+    *buf_len = st_buf_len;
+    *len = 0;
+    return 1;
+  }
   *result = (uint8_t *)rs;
   if (elem == CBOR_TEXT_STRING) {
     oscore_cbor_get_string(data, buf_len, (char *)*result, *len);
-    return 0;
-  } else if (elem == CBOR_BYTE_STRING) {
-    oscore_cbor_get_array(data, buf_len, *result, *len);
-    return 0; /* all is well */
   } else {
-    free(*result);
-    *result = NULL;
-    return 1; /* failure */
+    oscore_cbor_get_array(data, buf_len, *result, *len);
   }
+  return 0; /* all is well */
 }
 
 /* oscore_cbor_skip value
  *  returns number of CBOR bytes
  */
 static size_t
-oscore_cbor_skip_value(const uint8_t **data, size_t *buf_len) {
+oscore_cbor_skip_value_depth(const uint8_t **data, size_t *buf_len,
+                             unsigned int depth) {
+  if (*buf_len == 0 || depth >= OSCORE_CBOR_MAX_DEPTH)
+    return 0;
+
   uint8_t elem = oscore_cbor_get_next_element(data, buf_len);
   uint8_t control = get_byte(data, buf_len) & 0x1f;
   uint64_t count = 0; /* number of elements in array or map */
@@ -379,27 +448,29 @@ oscore_cbor_skip_value(const uint8_t **data, size_t *buf_len) {
   size_t size = 0; /* size of value to be skipped */
   if (control < 0x18) {
     num = 1;
-  } else {
+  } else if (control < 0x1c) {
     control = control & 0x3;
-    num = 1 + (1 << control);
+    num = (size_t)1 + ((size_t)1 << control);
+  } else {
+    return 0;
   }
+  if (*buf_len < num)
+    return 0;
   switch (elem) {
   case CBOR_UNSIGNED_INTEGER:
   case CBOR_NEGATIVE_INTEGER:
-    if (*buf_len < num)
-      return 0;
     *buf_len -= num;
     *data = *data + num;
     size = num;
     break;
   case CBOR_BYTE_STRING:
   case CBOR_TEXT_STRING:
-    size = num;
-    size += oscore_cbor_get_element_size(data, buf_len);
-    if (*buf_len < size - num)
+    count = oscore_cbor_get_element_size(data, buf_len);
+    if (count > *buf_len)
       return 0;
-    *buf_len -= (size - num);
-    (*data) = (*data) + size - num;
+    size = num + (size_t)count;
+    *buf_len -= (size_t)count;
+    (*data) = (*data) + (size_t)count;
     break;
   case CBOR_ARRAY:
     count = oscore_cbor_get_element_size(data, buf_len);
@@ -409,7 +480,7 @@ oscore_cbor_skip_value(const uint8_t **data, size_t *buf_len) {
       return 0;
     nb = (size_t)count;
     for (size_t qq = 0; qq < nb; qq++) {
-      size_t value_size = oscore_cbor_skip_value(data, buf_len);
+      size_t value_size = oscore_cbor_skip_value_depth(data, buf_len, depth + 1);
 
       if (value_size == 0)
         return 0;
@@ -424,30 +495,33 @@ oscore_cbor_skip_value(const uint8_t **data, size_t *buf_len) {
       return 0;
     nb = (size_t)count;
     for (size_t qq = 0; qq < nb; qq++) {
-      size_t key_size = oscore_cbor_skip_value(data, buf_len);
+      size_t key_size = oscore_cbor_skip_value_depth(data, buf_len, depth + 1);
       size_t value_size;
 
       if (key_size == 0)
         return 0;
       size += key_size;
-      value_size = oscore_cbor_skip_value(data, buf_len);
+      value_size = oscore_cbor_skip_value_depth(data, buf_len, depth + 1);
       if (value_size == 0)
         return 0;
       size += value_size;
     }
     break;
   case CBOR_TAG:
-    if (*buf_len < 1)
-      return 0;
-    *buf_len -= 1;
-    (*data)++;
-    size = 1;
+    *buf_len -= num;
+    (*data) += num;
+    size = num;
     break;
   default:
     return 0;
     break;
   } /* switch */
   return size;
+}
+
+static size_t
+oscore_cbor_skip_value(const uint8_t **data, size_t *buf_len) {
+  return oscore_cbor_skip_value_depth(data, buf_len, 0);
 }
 
 /* oscore_cbor_strip value
@@ -462,7 +536,7 @@ oscore_cbor_strip_value(const uint8_t **data, size_t *buf_len, uint8_t **result,
 
   *result = NULL;
   *len = 0;
-  if (size == 0) {
+  if (size == 0 || size > st_buf_len) {
     *data = st_data;
     *buf_len = st_buf_len;
     return 1;

@@ -2524,6 +2524,118 @@ t_cbor_large_value(void) {
   free(cbor);
 }
 
+static void
+t_cbor_put_bounds(void) {
+  uint8_t guard_buf[16];
+  uint8_t *ptr;
+  size_t rem;
+
+  memset(guard_buf, 0xaa, sizeof(guard_buf));
+
+  /* Zero remaining capacity must not write past the buffer. */
+  ptr = guard_buf;
+  rem = 0;
+  CU_ASSERT(oscore_cbor_put_nil(&ptr, &rem) == 0);
+  CU_ASSERT(oscore_cbor_put_true(&ptr, &rem) == 0);
+  CU_ASSERT(oscore_cbor_put_false(&ptr, &rem) == 0);
+  CU_ASSERT(oscore_cbor_put_array(&ptr, &rem, 1) == 0);
+  CU_ASSERT(oscore_cbor_put_map(&ptr, &rem, 1) == 0);
+  CU_ASSERT(oscore_cbor_put_simple_value(&ptr, &rem, 1) == 0);
+  CU_ASSERT(oscore_cbor_put_tag(&ptr, &rem, 1) == 0);
+  CU_ASSERT(oscore_cbor_put_negative(&ptr, &rem, 1) == 0);
+  CU_ASSERT(oscore_cbor_put_number(&ptr, &rem, -1) == 0);
+  CU_ASSERT(oscore_cbor_put_bytes(&ptr, &rem, NULL, 0) == 0);
+  CU_ASSERT(oscore_cbor_put_text(&ptr, &rem, "", 0) == 0);
+  CU_ASSERT(ptr == guard_buf);
+  CU_ASSERT(rem == 0);
+  CU_ASSERT(guard_buf[0] == 0xaa);
+
+  /* Payload truncation must return 0 and restore cursor/size. */
+  ptr = guard_buf;
+  rem = 2;
+  CU_ASSERT(oscore_cbor_put_text(&ptr, &rem, "hello", 5) == 0);
+  CU_ASSERT(ptr == guard_buf);
+  CU_ASSERT(rem == 2);
+
+  ptr = guard_buf;
+  rem = 2;
+  CU_ASSERT(oscore_cbor_put_bytes(&ptr, &rem, (const uint8_t *)"hello", 5) == 0);
+  CU_ASSERT(ptr == guard_buf);
+  CU_ASSERT(rem == 2);
+
+  /* INT64_MIN must encode cleanly without signed integer overflow. */
+  ptr = guard_buf;
+  rem = sizeof(guard_buf);
+  CU_ASSERT(oscore_cbor_put_number(&ptr, &rem, INT64_MIN) == 9);
+  CU_ASSERT(guard_buf[0] == 0x3b);
+  CU_ASSERT(guard_buf[1] == 0x7f);
+  CU_ASSERT(guard_buf[8] == 0xff);
+}
+
+static void
+t_cbor_strip_malformed(void) {
+  static const uint8_t trunc_bstr[] = { 0x5b };
+  static const uint8_t trunc_tstr[] = { 0x7a, 0x00 };
+  static const uint8_t trunc_arr[] = { 0x9b, 0x00 };
+  static const uint8_t trunc_map[] = { 0xbb, 0x00 };
+  static const uint8_t indef_bstr[] = { 0x5f };
+  static const uint8_t indef_arr[] = { 0x9f };
+  static const uint8_t overflow_bstr[] = {
+    0x5b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfe
+  };
+  uint8_t deep_nested[80];
+  const uint8_t *cases[] = {
+    trunc_bstr, trunc_tstr, trunc_arr, trunc_map,
+    indef_bstr, indef_arr, overflow_bstr
+  };
+  const size_t case_lens[] = {
+    sizeof(trunc_bstr), sizeof(trunc_tstr), sizeof(trunc_arr), sizeof(trunc_map),
+    sizeof(indef_bstr), sizeof(indef_arr), sizeof(overflow_bstr)
+  };
+  size_t i;
+
+  for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    const uint8_t *data = cases[i];
+    size_t buf_len = case_lens[i];
+    uint8_t *result = NULL;
+    size_t len = 0;
+
+    CU_ASSERT(oscore_cbor_strip_value(&data, &buf_len, &result, &len) == 1);
+    CU_ASSERT_PTR_NULL(result);
+    CU_ASSERT(len == 0);
+    CU_ASSERT(data == cases[i]);
+    CU_ASSERT(buf_len == case_lens[i]);
+  }
+
+  /* Deeply nested CBOR arrays must be rejected cleanly by depth limit. */
+  memset(deep_nested, 0x81, sizeof(deep_nested) - 1);
+  deep_nested[sizeof(deep_nested) - 1] = 0x00;
+  {
+    const uint8_t *data = deep_nested;
+    size_t buf_len = sizeof(deep_nested);
+    uint8_t *result = NULL;
+    size_t len = 0;
+
+    CU_ASSERT(oscore_cbor_strip_value(&data, &buf_len, &result, &len) == 1);
+    CU_ASSERT_PTR_NULL(result);
+    CU_ASSERT(len == 0);
+    CU_ASSERT(data == deep_nested);
+    CU_ASSERT(buf_len == sizeof(deep_nested));
+  }
+
+  /* oscore_cbor_get_string_array must reject truncated/non-string inputs. */
+  {
+    const uint8_t *data = trunc_bstr;
+    size_t buf_len = sizeof(trunc_bstr);
+    uint8_t *result = NULL;
+    size_t len = 0;
+
+    CU_ASSERT(oscore_cbor_get_string_array(&data, &buf_len, &result, &len) == 1);
+    CU_ASSERT_PTR_NULL(result);
+    CU_ASSERT(len == 0);
+  }
+}
+
 #if COAP_OSCORE_GROUP_SUPPORT
 /*
  * The Group OSCORE Countersignature0 structure has to cover the whole
@@ -3116,6 +3228,8 @@ t_init_oscore_tests(void) {
 
     OSCORE_TEST(t_cbor_large_container_count);
     OSCORE_TEST(t_cbor_large_value);
+    OSCORE_TEST(t_cbor_put_bounds);
+    OSCORE_TEST(t_cbor_strip_malformed);
 #if COAP_OSCORE_GROUP_SUPPORT
     OSCORE_TEST(t_oscore_sig_structure_large);
 #endif /* COAP_OSCORE_GROUP_SUPPORT */
