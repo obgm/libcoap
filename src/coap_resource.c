@@ -941,6 +941,39 @@ coap_find_observer_cache_key(coap_resource_t *resource, coap_session_t *session,
 static const uint16_t cache_ignore_options[] = { COAP_OPTION_ETAG,
                                                  COAP_OPTION_OSCORE
                                                };
+
+#if COAP_OSCORE_SUPPORT
+static int
+encode_oscore_observe_info(uint8_t *buf,
+                           size_t buf_size,
+                           const coap_bin_const_t *recipient_id,
+                           const coap_bin_const_t *id_context,
+                           const oscore_association_t *association,
+                           size_t *out_len) {
+  const coap_bin_const_t *fields[] = {
+    recipient_id, id_context,
+    association ? association->aad : NULL,
+    association ? association->partial_iv : NULL,
+    association ? association->nonce : NULL
+  };
+  const size_t count = sizeof(fields) / sizeof(fields[0]);
+  size_t used = 0;
+
+  if (!oscore_cbor_put_array(&buf, &buf_size, count, &used))
+    return 0;
+  for (size_t i = 0; i < count; i++) {
+    if (fields[i]) {
+      if (!oscore_cbor_put_bytes(&buf, &buf_size, fields[i]->s, fields[i]->length, &used))
+        return 0;
+    } else if (!oscore_cbor_put_nil(&buf, &buf_size, &used)) {
+      return 0;
+    }
+  }
+  *out_len = used;
+  return 1;
+}
+#endif /* COAP_OSCORE_SUPPORT */
+
 coap_subscription_t *
 coap_add_observer(coap_resource_t *resource,
                   coap_session_t *session,
@@ -1061,62 +1094,25 @@ coap_add_observer(coap_resource_t *resource,
        *  partial_iv (from oscore_association_t)
        *  nonce      (from oscore_association_t)
        */
-      uint8_t info_buffer[60];
-      uint8_t *info_buf = info_buffer;
-      size_t info_len = sizeof(info_buffer);
+      uint8_t info_buffer[128];
       size_t ret = 0;
       coap_bin_const_t ctoken = { token->length, token->s };
+      const coap_bin_const_t *id_ctx =
+          session->recipient_ctx->osc_ctx ?
+          session->recipient_ctx->osc_ctx->id_context : NULL;
 
-      ret += oscore_cbor_put_array(&info_buf, &info_len, 5);
-      ret += oscore_cbor_put_bytes(&info_buf,
-                                   &info_len,
-                                   session->recipient_ctx->recipient_id->s,
-                                   session->recipient_ctx->recipient_id->length);
-      if (session->recipient_ctx->osc_ctx &&
-          session->recipient_ctx->osc_ctx->id_context) {
-        ret += oscore_cbor_put_bytes(&info_buf,
-                                     &info_len,
-                                     session->recipient_ctx->osc_ctx->id_context->s,
-                                     session->recipient_ctx->osc_ctx->id_context->length);
-      } else {
-        ret += oscore_cbor_put_nil(&info_buf, &info_len);
-      }
       association = oscore_find_association(session, &ctoken);
-      if (association) {
-        if (association->aad) {
-          ret += oscore_cbor_put_bytes(&info_buf,
-                                       &info_len,
-                                       association->aad->s,
-                                       association->aad->length);
-        } else {
-          ret += oscore_cbor_put_nil(&info_buf, &info_len);
-        }
-        if (association->partial_iv) {
-          ret += oscore_cbor_put_bytes(&info_buf,
-                                       &info_len,
-                                       association->partial_iv->s,
-                                       association->partial_iv->length);
-        } else {
-          ret += oscore_cbor_put_nil(&info_buf, &info_len);
-        }
-        if (association->nonce) {
-          ret += oscore_cbor_put_bytes(&info_buf,
-                                       &info_len,
-                                       association->nonce->s,
-                                       association->nonce->length);
-        } else {
-          ret += oscore_cbor_put_nil(&info_buf, &info_len);
-        }
+      if (encode_oscore_observe_info(info_buffer,
+                                     sizeof(info_buffer),
+                                     session->recipient_ctx->recipient_id,
+                                     id_ctx,
+                                     association,
+                                     &ret)) {
+        oscore_info = coap_new_bin_const(info_buffer, ret);
       } else {
-        ret += oscore_cbor_put_nil(&info_buf, &info_len);
-        ret += oscore_cbor_put_nil(&info_buf, &info_len);
+        coap_log_warn("coap_add_observer: info_buffer too small (%" PRIuS ")\n",
+                      sizeof(info_buffer));
       }
-      if (ret > sizeof(info_buffer)) {
-        /* Should have been caught by assert() inoscborput_* functions */
-        coap_log_warn("coap_add_observer overrun of info_buffer (%" PRIuS ")\n", ret);
-        ret = sizeof(info_buffer);
-      }
-      oscore_info = coap_new_bin_const(info_buffer, ret);
     }
 #endif /* COAP_OSCORE_SUPPORT */
 
