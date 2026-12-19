@@ -68,6 +68,9 @@ extern "C" {
 #define CBOR_TAG              6
 #define CBOR_SIMPLE_VALUE     7
 #define CBOR_FLOATING_POINT   7
+#define CBOR_INVALID_TYPE     0xff
+
+#define OSCORE_CBOR_MAX_DEPTH 32
 
 #define CBOR_FALSE 20
 #define CBOR_TRUE  21
@@ -106,6 +109,20 @@ size_t oscore_cbor_put_negative(uint8_t **buffer, size_t *buf_size, int64_t valu
 uint8_t oscore_cbor_get_next_element(const uint8_t **buffer, size_t *buf_size);
 
 uint64_t oscore_cbor_get_element_size(const uint8_t **buffer, size_t *buf_size);
+
+/*
+ * Checked CBOR argument/length readers.
+ * Return 0 on success and 1 on error (truncated input, invalid RFC 8949
+ * additional-info values 28..31, or value not representable as size_t).
+ * On error, *buffer and *buf_size are left unchanged.
+ */
+uint8_t oscore_cbor_get_element_size_checked(const uint8_t **buffer,
+                                             size_t *buf_size,
+                                             uint64_t *value);
+
+uint8_t oscore_cbor_get_length_checked(const uint8_t **buffer,
+                                       size_t *buf_size,
+                                       size_t *length);
 
 uint8_t oscore_cbor_elem_contained(const uint8_t *data, size_t *buf_size);
 
