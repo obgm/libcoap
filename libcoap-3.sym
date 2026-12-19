@@ -14,11 +14,14 @@ coap_add_token
 coap_address_clr_addr
 coap_address_copy
 coap_address_equals
+coap_address_get_no_socket_id
 coap_address_get_port
 coap_address_init
 coap_address_set_llc
+coap_address_set_no_socket
 coap_address_set_port
 coap_address_set_unix_domain
+coap_af_no_socket_is_supported
 coap_af_unix_is_supported
 coap_async_get_app_data
 coap_async_is_supported
@@ -79,6 +82,7 @@ coap_context_set_max_handshake_sessions
 coap_context_set_max_idle_sessions
 coap_context_set_max_server_sessions
 coap_context_set_max_token_size
+coap_context_set_no_socket_ops
 coap_context_set_pki
 coap_context_set_pki_root_cas
 coap_context_set_psk
@@ -161,6 +165,7 @@ coap_io_process_with_fds
 coap_ipv4_is_supported
 coap_ipv6_is_supported
 coap_is_af_llc
+coap_is_af_no_socket
 coap_is_af_unix
 coap_is_bcast
 coap_is_mcast
@@ -200,6 +205,9 @@ coap_new_pdu
 coap_new_str_const
 coap_new_string
 coap_new_uri
+coap_no_socket_closed
+coap_no_socket_received
+coap_no_socket_writable
 coap_observe_persist_is_supported
 coap_opt_block_num
 coap_opt_encode

@@ -1140,6 +1140,17 @@ AS_IF([test "x$build_af_unix" = "xyes"],
       [AC_DEFINE(COAP_AF_UNIX_SUPPORT, [1], [Define to build support for Unix socket packets.])])
 
 # configure options
+# __af_no_socket__
+AC_ARG_ENABLE([af_no_socket],
+              [AS_HELP_STRING([--enable-af-no-socket],
+                              [Enable building with support for AF_NO_SOCKET (application carried) sessions [default=yes]])],
+              [build_af_no_socket="$enableval"],
+              [build_af_no_socket="yes"])
+
+AS_IF([test "x$build_af_no_socket" = "xyes"],
+      [AC_DEFINE(COAP_AF_NO_SOCKET_SUPPORT, [1], [Define to build support for AF_NO_SOCKET sessions.])])
+
+# configure options
 # __tcp__
 AC_ARG_ENABLE([tcp],
               [AS_HELP_STRING([--enable-tcp],
@@ -1528,6 +1539,7 @@ man/coap_keepalive.txt
 man/coap_locking.txt
 man/coap_logging.txt
 man/coap_lwip.txt
+man/coap_no_socket.txt
 man/coap_observe.txt
 man/coap_oscore.txt
 man/coap_pdu_access.txt
@@ -1610,6 +1622,11 @@ if test "x$build_af_unix" != "xno"; then
     AC_MSG_RESULT([      build with Unix socket support : "yes"])
 else
     AC_MSG_RESULT([      build with Unix socket support : "no"])
+fi
+if test "x$build_af_no_socket" != "xno"; then
+    AC_MSG_RESULT([      build with AF_NO_SOCKET support: "yes"])
+else
+    AC_MSG_RESULT([      build with AF_NO_SOCKET support: "no"])
 fi
 if test "x$build_tcp" != "xno"; then
     AC_MSG_RESULT([      build with TCP support         : "yes"])

@@ -11,6 +11,7 @@ coap_supported(3)
 NAME
 ----
 coap_supported,
+coap_af_no_socket_is_supported,
 coap_af_unix_is_supported,
 coap_async_is_supported,
 coap_client_is_supported,
@@ -37,6 +38,8 @@ coap_wss_is_supported
 SYNOPSIS
 --------
 *#include <coap@LIBCOAP_API_VERSION@/coap.h>*
+
+*int coap_af_no_socket_is_supported(void);*
 
 *int coap_af_unix_is_supported(void);*
 
@@ -106,6 +109,12 @@ be correct.
 
 FUNCTIONS
 ---------
+
+*Function: coap_af_no_socket_is_supported()*
+
+The *coap_af_no_socket_is_supported*() function is used to determine if there
+is AF_NO_SOCKET support (links whose bytes the application carries, see
+*coap_no_socket*(3)), or not, compiled into libcoap.
 
 *Function: coap_af_unix_is_supported()*
 
@@ -214,8 +223,8 @@ Secuere WebSockets support, or not, compiled into libcoap.
 
 RETURN VALUES
 -------------
-*coap_af_unix_is_supported*(), *coap_async_is_supported*(),
-*coap_client_is_supported*(), *coap_dtls_is_supported*(),
+*coap_af_no_socket_is_supported*(), *coap_af_unix_is_supported*(),
+*coap_async_is_supported*(), *coap_client_is_supported*(), *coap_dtls_is_supported*(),
 *coap_dtls_cid_is_supported*(),*coap_dtls_pkcs11_is_supported*(),
 *coap_dtls_pki_is_supported*(), *coap_dtls_psk_is_supported*(),
 *coap_dtls_rpk_is_supported*(), *coap_epoll_is_supported*(),
@@ -229,8 +238,9 @@ support is available.
 
 SEE ALSO
 --------
-*coap_async*(3), *coap_io*(3), *coap_locking*(3), *coap_oscore*(3),
-*coap_proxy*(3), *coap_tls_library*(3) and *coap_websockets*(3).
+*coap_async*(3), *coap_io*(3), *coap_locking*(3), *coap_no_socket*(3),
+*coap_oscore*(3), *coap_proxy*(3), *coap_tls_library*(3) and
+*coap_websockets*(3).
 
 FURTHER INFORMATION
 -------------------

@@ -415,6 +415,11 @@ coap_session_unhold_lkd(coap_session_t *session) {
   if (session) {
     coap_lock_check_locked();
     assert(session->hold_in_use > 0);
+#if COAP_AF_NO_SOCKET_SUPPORT && !COAP_DISABLE_TCP
+    if (session->hold_in_use == 1 && session->ns_rx_buf_len)
+      /* Bytes passed to an AF_NO_SOCKET stream while it was in use */
+      coap_no_socket_unhold_read(session);
+#endif /* COAP_AF_NO_SOCKET_SUPPORT && !COAP_DISABLE_TCP */
     if (session->hold_in_use == 1 && session->disconnect_pending &&
         !session->disconnecting) {
       session->disconnect_pending = 0;
@@ -960,7 +965,17 @@ coap_session_send_csm(coap_session_t *session) {
 
     pdu->session = session;
     bytes_written = coap_session_send_pdu(session, pdu);
-    if (bytes_written != (ssize_t)pdu->used_size + pdu->hdr_size) {
+    if (bytes_written != (ssize_t)pdu->used_size + pdu->hdr_size &&
+        COAP_SESSION_IS_NO_SOCKET(session) && bytes_written >= 0 &&
+        coap_session_delay_pdu(session, pdu, NULL) == COAP_PDU_DELAYED) {
+      /*
+       * The application's stream took only part of the CSM. The rest goes,
+       * ahead of anything else, on coap_no_socket_writable().
+       */
+      session->partial_write = (size_t)bytes_written;
+      pdu = NULL;
+    }
+    if (pdu && bytes_written != (ssize_t)pdu->used_size + pdu->hdr_size) {
       coap_session_disconnected_lkd(session, COAP_NACK_NOT_DELIVERABLE);
     } else {
       session->csm_rcv_mtu = max_message_size;
@@ -1030,6 +1045,16 @@ coap_session_connected(coap_session_t *session) {
   }
 
   session->state = COAP_SESSION_STATE_ESTABLISHED;
+  if (COAP_PROTO_RELIABLE(session->proto) &&
+      (session->sock.flags & COAP_SOCKET_WANT_WRITE)) {
+    /*
+     * A PDU at the head of the delayqueue is partly written. The rest of it,
+     * and what follows it, goes when the socket or stream can take more
+     * (coap_write_session()); sending them from the start here would break
+     * the stream's framing.
+     */
+    return;
+  }
   session->partial_write = 0;
 
   if (session->proto==COAP_PROTO_DTLS) {
@@ -1646,6 +1671,10 @@ coap_session_create_client(coap_context_t *ctx,
   session->sock.session = session;
   memcpy(&session->sock.lfunc, coap_layers_coap[proto],
          sizeof(session->sock.lfunc));
+#if COAP_AF_NO_SOCKET_SUPPORT
+  if (coap_is_af_no_socket(server))
+    coap_netif_no_socket_lfunc(session->sock.lfunc);
+#endif /* COAP_AF_NO_SOCKET_SUPPORT */
 
   session->app_data = app_data;
   session->app_cb = app_data ? callback : NULL;
@@ -2770,6 +2799,10 @@ coap_new_endpoint_lkd(coap_context_t *context, const coap_address_t *listen_addr
      * includes COAP_PROTO_LAST, but there is no table entry for that
      */
     memcpy(&ep->sock.lfunc, coap_layers_coap[proto], sizeof(ep->sock.lfunc));
+#if COAP_AF_NO_SOCKET_SUPPORT
+    if (coap_is_af_no_socket(listen_addr))
+      coap_netif_no_socket_lfunc(ep->sock.lfunc);
+#endif /* COAP_AF_NO_SOCKET_SUPPORT */
   }
 
   if (COAP_PROTO_NOT_RELIABLE(proto)) {
