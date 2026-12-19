@@ -144,6 +144,7 @@ coap_io_process_worker_thread(void *arg) {
 }
 
 #if defined(HAVE_SIGNAL_H) || defined(__ZEPHYR__)
+#include <errno.h>
 #include <signal.h>
 #endif /* HAVE_SIGNAL_H || __ZEPHYR__ */
 
@@ -154,10 +155,13 @@ static coap_sig_handler_t old_sigint_handler = SIG_IGN;
 
 static void
 coap_thread_sigint_handler(int signum) {
+  int saved_errno = errno;
+
   coap_thread_quit = 1;
   if (old_sigint_handler != SIG_IGN && old_sigint_handler != SIG_DFL) {
     old_sigint_handler(signum);
   }
+  errno = saved_errno;
 }
 
 #ifndef _WIN32

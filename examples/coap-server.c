@@ -82,7 +82,15 @@ static char *tls_engine_conf = NULL;
 static int ec_jpake = 0;
 
 /* set to 1 to request clean server shutdown */
-static volatile int quit = 0;
+static volatile sig_atomic_t quit = 0;
+
+/* Signal handlers may run on several threads: store quit atomically on
+ * GCC/Clang so ThreadSanitizer does not report the writes as a race. */
+#if defined(__GNUC__) || defined(__clang__)
+#define SET_QUIT() __atomic_store_n(&quit, 1, __ATOMIC_RELAXED)
+#else /* ! __GNUC__ && ! __clang__ */
+#define SET_QUIT() (quit = 1)
+#endif /* __GNUC__ || __clang__ */
 
 /* set to 1 if persist information is to be kept on server shutdown */
 static int keep_persist = 0;
@@ -218,7 +226,7 @@ static int example_data_media_type = COAP_MEDIATYPE_TEXT_PLAIN;
 /* SIGINT handler: set quit to 1 for graceful termination */
 static void
 handle_sigint(int signum COAP_UNUSED) {
-  quit = 1;
+  SET_QUIT();
   coap_send_recv_terminate();
 #if NUM_SERVER_THREADS
   coap_io_process_terminate_loop();
@@ -233,7 +241,7 @@ handle_sigint(int signum COAP_UNUSED) {
  */
 static void
 handle_sigusr2(int signum COAP_UNUSED) {
-  quit = 1;
+  SET_QUIT();
   keep_persist = 1;
 #if NUM_SERVER_THREADS
   coap_io_process_terminate_loop();
@@ -456,7 +464,13 @@ hnd_get_fetch_time(coap_resource_t *resource,
       len = snprintf((char *)buf, sizeof(buf), "%" PRIi64, (int64_t)now);
     } else {      /* output human-readable time */
       struct tm *tmp;
+#ifndef _WIN32
+      struct tm tm_buf;
+      /* gmtime() returns a shared buffer; this handler runs on server threads */
+      tmp = gmtime_r(&now, &tm_buf);
+#else /* _WIN32 */
       tmp = gmtime(&now);
+#endif /* _WIN32 */
       if (!tmp) {
         /* If 'now' is not valid */
         coap_pdu_set_code(response, COAP_RESPONSE_CODE_NOT_FOUND);
