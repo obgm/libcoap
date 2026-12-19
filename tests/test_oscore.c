@@ -18,6 +18,7 @@
 #include "oscore/oscore.h"
 #include "oscore/oscore_context.h"
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2570,6 +2571,235 @@ t_oscore_sig_structure_large(void) {
 }
 #endif /* COAP_OSCORE_GROUP_SUPPORT */
 
+static void
+t_cbor_strip_truncated_and_depth(void) {
+  static const uint8_t trunc_headers[] = {
+    0x18, 0x19, 0x1a, 0x1b,
+    0x3b, 0x5b, 0x7b, 0x9b, 0xbb, 0xdb,
+    0x1c, 0x1d, 0x1e, 0x1f,
+    0x5f, 0x9f, 0xbf, 0xf8, 0xf9, 0xfa, 0xfb, 0xfc, 0xff
+  };
+  static const uint8_t invalid_simple[] = { 0xf8, 0x18 };
+  static const uint8_t valid_tag[] = { 0xd8, 0x20, 0x62, 'o', 'k' };
+  static const uint8_t valid_float64[] = {
+    0xfb, 0x3f, 0xf0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+  };
+  static const uint8_t valid_simple32[] = { 0xf8, 0x20 };
+  const uint8_t *data;
+  size_t buf_len;
+  uint8_t *result = NULL;
+  size_t len = 0;
+
+  /* 1-byte truncated/invalid headers must fail without reading past buffer */
+  for (size_t i = 0; i < sizeof(trunc_headers); i++) {
+    uint8_t *one = (uint8_t *)malloc(1);
+    CU_ASSERT_PTR_NOT_NULL(one);
+    if (one == NULL)
+      return;
+    one[0] = trunc_headers[i];
+    data = one;
+    buf_len = 1;
+    CU_ASSERT(oscore_cbor_strip_value(&data, &buf_len, &result, &len) == 1);
+    CU_ASSERT_PTR_NULL(result);
+    CU_ASSERT(len == 0);
+    CU_ASSERT(data == one);
+    CU_ASSERT(buf_len == 1);
+    free(one);
+  }
+
+  /* RFC 8949 reserved 1-byte simple value 24 */
+  data = invalid_simple;
+  buf_len = sizeof(invalid_simple);
+  CU_ASSERT(oscore_cbor_strip_value(&data, &buf_len, &result, &len) == 1);
+  CU_ASSERT_PTR_NULL(result);
+
+  /* Excessive nesting depth must fail cleanly without stack overflow */
+  {
+    const size_t depth = OSCORE_CBOR_MAX_DEPTH + 16;
+    uint8_t *deep = (uint8_t *)malloc(depth + 1);
+    CU_ASSERT_PTR_NOT_NULL(deep);
+    if (deep != NULL) {
+      memset(deep, 0x81, depth);
+      deep[depth] = 0x00;
+      data = deep;
+      buf_len = depth + 1;
+      CU_ASSERT(oscore_cbor_strip_value(&data, &buf_len, &result, &len) == 1);
+      CU_ASSERT_PTR_NULL(result);
+      CU_ASSERT(data == deep);
+      CU_ASSERT(buf_len == depth + 1);
+      free(deep);
+    }
+  }
+
+  /* Valid multi-byte tag + tagged text string */
+  data = valid_tag;
+  buf_len = sizeof(valid_tag);
+  CU_ASSERT(oscore_cbor_strip_value(&data, &buf_len, &result, &len) == 0);
+  CU_ASSERT_PTR_NOT_NULL(result);
+  CU_ASSERT(len == sizeof(valid_tag));
+  CU_ASSERT(buf_len == 0);
+  if (result) {
+    CU_ASSERT(memcmp(result, valid_tag, sizeof(valid_tag)) == 0);
+    coap_free_type(COAP_STRING, result);
+  }
+
+  /* Valid IEEE 754 binary64 float and simple value 32 */
+  data = valid_float64;
+  buf_len = sizeof(valid_float64);
+  CU_ASSERT(oscore_cbor_strip_value(&data, &buf_len, &result, &len) == 0);
+  CU_ASSERT(len == sizeof(valid_float64));
+  coap_free_type(COAP_STRING, result);
+
+  data = valid_simple32;
+  buf_len = sizeof(valid_simple32);
+  CU_ASSERT(oscore_cbor_strip_value(&data, &buf_len, &result, &len) == 0);
+  CU_ASSERT(len == sizeof(valid_simple32));
+  coap_free_type(COAP_STRING, result);
+}
+
+static void
+t_cbor_put_bounds_and_edge_cases(void) {
+  uint8_t *heap_end = (uint8_t *)malloc(1);
+  uint8_t *p;
+  size_t rem;
+  uint8_t buf[32];
+  const uint8_t *rp;
+  size_t rlen;
+  int64_t num = 0;
+  uint8_t simple = 0;
+
+  CU_ASSERT_PTR_NOT_NULL(heap_end);
+  if (heap_end == NULL)
+    return;
+
+  /* Zero-capacity buffer at exact heap boundary: every put_* must return 0 */
+  p = heap_end + 1;
+  rem = 0;
+  CU_ASSERT(oscore_cbor_put_nil(&p, &rem) == 0);
+  CU_ASSERT(oscore_cbor_put_true(&p, &rem) == 0);
+  CU_ASSERT(oscore_cbor_put_false(&p, &rem) == 0);
+  CU_ASSERT(oscore_cbor_put_unsigned(&p, &rem, 0) == 0);
+  CU_ASSERT(oscore_cbor_put_number(&p, &rem, -1) == 0);
+  CU_ASSERT(oscore_cbor_put_negative(&p, &rem, 1) == 0);
+  CU_ASSERT(oscore_cbor_put_simple_value(&p, &rem, 20) == 0);
+  CU_ASSERT(oscore_cbor_put_tag(&p, &rem, 1) == 0);
+  CU_ASSERT(oscore_cbor_put_array(&p, &rem, 5) == 0);
+  CU_ASSERT(oscore_cbor_put_map(&p, &rem, 2) == 0);
+  CU_ASSERT(oscore_cbor_put_bytes(&p, &rem, NULL, 0) == 0);
+  CU_ASSERT(oscore_cbor_put_text(&p, &rem, NULL, 0) == 0);
+  CU_ASSERT(p == heap_end + 1);
+  CU_ASSERT(rem == 0);
+  free(heap_end);
+
+  /* Partial overflow in put_text / put_bytes must roll back cursor atomically */
+  p = buf;
+  rem = 4;
+  CU_ASSERT(oscore_cbor_put_text(&p, &rem, "hello world", 11) == 0);
+  CU_ASSERT(p == buf);
+  CU_ASSERT(rem == 4);
+  CU_ASSERT(oscore_cbor_put_bytes(&p, &rem, (const uint8_t *)"hello world", 11) == 0);
+  CU_ASSERT(p == buf);
+  CU_ASSERT(rem == 4);
+
+  /* Empty text/bytes with NULL pointer succeeds; non-empty NULL fails */
+  p = buf;
+  rem = sizeof(buf);
+  CU_ASSERT(oscore_cbor_put_text(&p, &rem, NULL, 0) == 1);
+  CU_ASSERT(buf[0] == 0x60);
+  CU_ASSERT(oscore_cbor_put_bytes(&p, &rem, NULL, 0) == 1);
+  CU_ASSERT(buf[1] == 0x40);
+  CU_ASSERT(oscore_cbor_put_text(&p, &rem, NULL, 3) == 0);
+  CU_ASSERT(oscore_cbor_put_bytes(&p, &rem, NULL, 3) == 0);
+
+  /* INT64_MIN and INT64_MAX round-trip without UB */
+  p = buf;
+  rem = sizeof(buf);
+  CU_ASSERT(oscore_cbor_put_number(&p, &rem, INT64_MIN) == 9);
+  CU_ASSERT(oscore_cbor_put_number(&p, &rem, INT64_MAX) == 9);
+  rp = buf;
+  rlen = (size_t)(p - buf);
+  CU_ASSERT(oscore_cbor_get_number(&rp, &rlen, &num) == 0);
+  CU_ASSERT(num == INT64_MIN);
+  CU_ASSERT(oscore_cbor_get_number(&rp, &rlen, &num) == 0);
+  CU_ASSERT(num == INT64_MAX);
+  CU_ASSERT(rlen == 0);
+
+  /* Non-positive magnitude for put_negative and reserved simple values fail */
+  p = buf;
+  rem = sizeof(buf);
+  CU_ASSERT(oscore_cbor_put_negative(&p, &rem, 0) == 0);
+  CU_ASSERT(oscore_cbor_put_negative(&p, &rem, INT64_MIN) == 0);
+  CU_ASSERT(oscore_cbor_put_simple_value(&p, &rem, 24) == 0);
+  CU_ASSERT(oscore_cbor_put_simple_value(&p, &rem, 31) == 0);
+  CU_ASSERT(oscore_cbor_put_simple_value(&p, &rem, 32) == 2);
+  rp = buf;
+  rlen = 2;
+  CU_ASSERT(oscore_cbor_get_simple_value(&rp, &rlen, &simple) == 0);
+  CU_ASSERT(simple == 32);
+}
+
+static void
+t_cbor_decode_checked_and_eof(void) {
+  static const uint8_t uint64_max_cbor[] = {
+    0x1b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff
+  };
+  static const uint8_t neg_overflow_cbor[] = {
+    0x3b, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+  };
+  static const uint8_t empty_bstr[] = { 0x40 };
+  static const uint8_t trunc_bstr[] = { 0x45, 0x01, 0x02 };
+  static const uint8_t int_item[] = { 0x01 };
+  uint8_t dummy = 0;
+  const uint8_t *p = &dummy;
+  size_t len = 0;
+  int64_t val = 42;
+  uint64_t uval = 0;
+  size_t slen = 0;
+  uint8_t *arr = NULL;
+  size_t arr_len = 0;
+
+  /* EOF returns CBOR_INVALID_TYPE and fails all checked decoders */
+  CU_ASSERT(oscore_cbor_get_next_element(&p, &len) == CBOR_INVALID_TYPE);
+  CU_ASSERT(oscore_cbor_get_number(&p, &len, &val) == 1);
+  CU_ASSERT(val == 42);
+  CU_ASSERT(oscore_cbor_get_element_size_checked(&p, &len, &uval) == 1);
+  CU_ASSERT(oscore_cbor_get_length_checked(&p, &len, &slen) == 1);
+  CU_ASSERT(oscore_cbor_elem_contained(p, &len) == 0);
+
+  /* Values outside int64_t range must fail get_number without advancing */
+  p = uint64_max_cbor;
+  len = sizeof(uint64_max_cbor);
+  CU_ASSERT(oscore_cbor_get_number(&p, &len, &val) == 1);
+  CU_ASSERT(p == uint64_max_cbor);
+  CU_ASSERT(len == sizeof(uint64_max_cbor));
+
+  p = neg_overflow_cbor;
+  len = sizeof(neg_overflow_cbor);
+  CU_ASSERT(oscore_cbor_get_number(&p, &len, &val) == 1);
+  CU_ASSERT(p == neg_overflow_cbor);
+  CU_ASSERT(len == sizeof(neg_overflow_cbor));
+
+  /* elem_contained accurately distinguishes empty valid vs truncated bstr */
+  len = sizeof(empty_bstr);
+  CU_ASSERT(oscore_cbor_elem_contained(empty_bstr, &len) == 1);
+  len = sizeof(trunc_bstr);
+  CU_ASSERT(oscore_cbor_elem_contained(trunc_bstr, &len) == 0);
+
+  /* get_string_array rejects non-string types and handles empty byte strings */
+  p = int_item;
+  len = sizeof(int_item);
+  CU_ASSERT(oscore_cbor_get_string_array(&p, &len, &arr, &arr_len) == 1);
+  CU_ASSERT_PTR_NULL(arr);
+  CU_ASSERT(p == int_item);
+  CU_ASSERT(len == sizeof(int_item));
+
+  p = empty_bstr;
+  len = sizeof(empty_bstr);
+  CU_ASSERT(oscore_cbor_get_string_array(&p, &len, &arr, &arr_len) == 0);
+  CU_ASSERT(arr_len == 0);
+  coap_free_type(COAP_STRING, arr);
+}
+
 /*
  * Appendix B.2 CBOR wrapped kid_context must stay inside the caller's option
  * buffer.  option_buffer[offset] holds the length of the wrapped kid_context
@@ -3119,6 +3349,9 @@ t_init_oscore_tests(void) {
 #if COAP_OSCORE_GROUP_SUPPORT
     OSCORE_TEST(t_oscore_sig_structure_large);
 #endif /* COAP_OSCORE_GROUP_SUPPORT */
+    OSCORE_TEST(t_cbor_strip_truncated_and_depth);
+    OSCORE_TEST(t_cbor_put_bounds_and_edge_cases);
+    OSCORE_TEST(t_cbor_decode_checked_and_eof);
 
     OSCORE_TEST(t_oscore_option_b_2_wrap);
     OSCORE_TEST(t_oscore_aead_alg_16_64_256);
