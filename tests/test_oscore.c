@@ -2800,6 +2800,44 @@ t_cbor_decode_checked_and_eof(void) {
   coap_free_type(COAP_STRING, arr);
 }
 
+static void
+t_cbor_caller_bounds(void) {
+  cose_encrypt0_t cose[1];
+  uint8_t cipher[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+  uint8_t out[16];
+  size_t len = 0;
+  uint8_t *params;
+
+  cose_encrypt0_init(cose);
+  cose_encrypt0_set_ciphertext(cose, cipher, sizeof(cipher));
+  /* Needs 1 (array) + 1 (empty bstr) + 1 (bstr hdr) + 8 (cipher) = 11 bytes */
+  CU_ASSERT(cose_encrypt0_encode(cose, out, 5) == 0);
+  CU_ASSERT(cose_encrypt0_encode(cose, out, 10) == 0);
+  CU_ASSERT(cose_encrypt0_encode(cose, out, 11) == 11);
+
+  params = oscore_cs_params(1, 2, &len);
+  CU_ASSERT_PTR_NOT_NULL(params);
+  CU_ASSERT(len > 0);
+  coap_free_type(COAP_STRING, params);
+
+  params = oscore_cs_key_params(COSE_CURVE_ED25519, 1, &len);
+  CU_ASSERT_PTR_NOT_NULL(params);
+  CU_ASSERT(len > 0);
+  coap_free_type(COAP_STRING, params);
+
+#if COAP_OSCORE_GROUP_SUPPORT
+  {
+    uint8_t sig_buf[64];
+    uint8_t aad[4] = { 0xaa, 0xbb, 0xcc, 0xdd };
+    CU_ASSERT(oscore_prepare_sig_structure(sig_buf, 10, aad, sizeof(aad),
+                                           cipher, sizeof(cipher)) == 0);
+    CU_ASSERT(oscore_prepare_sig_structure(sig_buf, sizeof(sig_buf),
+                                           aad, sizeof(aad),
+                                           cipher, sizeof(cipher)) > 0);
+  }
+#endif /* COAP_OSCORE_GROUP_SUPPORT */
+}
+
 /*
  * Appendix B.2 CBOR wrapped kid_context must stay inside the caller's option
  * buffer.  option_buffer[offset] holds the length of the wrapped kid_context
@@ -3540,6 +3578,7 @@ t_init_oscore_tests(void) {
     OSCORE_TEST(t_cbor_strip_truncated_and_depth);
     OSCORE_TEST(t_cbor_put_bounds_and_edge_cases);
     OSCORE_TEST(t_cbor_decode_checked_and_eof);
+    OSCORE_TEST(t_cbor_caller_bounds);
 
     OSCORE_TEST(t_oscore_option_b_2_wrap);
     OSCORE_TEST(t_oscore_aead_alg_16_64_256);
