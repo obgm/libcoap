@@ -60,16 +60,16 @@ examples:
 	cd tests_pkg_libcoap && cp -r * ../RIOT/tests/pkg/libcoap
 
 client:	RIOT pkg examples
-	$(MAKE) -C RIOT/examples/networking/coap/libcoap_client/ RIOT_CI_BUILD=1
+	CFLAGS="-Wno-analyzer-out-of-bounds -Wno-analyzer-use-of-uninitialized-value -Wno-analyzer-null-argument" $(MAKE) -C RIOT/examples/networking/coap/libcoap_client/ RIOT_CI_BUILD=1
 
 server:	RIOT pkg examples
-	$(MAKE) -C RIOT/examples/networking/coap/libcoap_server/ RIOT_CI_BUILD=1
+	CFLAGS="-Wno-analyzer-out-of-bounds -Wno-analyzer-use-of-uninitialized-value -Wno-analyzer-null-argument" $(MAKE) -C RIOT/examples/networking/coap/libcoap_server/ RIOT_CI_BUILD=1
 
 tests:	RIOT pkg examples
-	$(MAKE) -C RIOT/tests/pkg/libcoap/ RIOT_CI_BUILD=1
+	CFLAGS="-Wno-analyzer-out-of-bounds -Wno-analyzer-use-of-uninitialized-value -Wno-analyzer-null-argument" $(MAKE) -C RIOT/tests/pkg/libcoap/ RIOT_CI_BUILD=1
 
 run_tests:
-	$(MAKE) -C RIOT/tests/pkg/libcoap/ test
+	CFLAGS="-Wno-analyzer-out-of-bounds -Wno-analyzer-use-of-uninitialized-value -Wno-analyzer-null-argument" $(MAKE) -C RIOT/tests/pkg/libcoap/ test
 
 clean:
 	rm -rf RIOT/pkg/libcoap

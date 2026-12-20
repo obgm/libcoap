@@ -1,7 +1,7 @@
 PKG_NAME=libcoap
 PKG_URL=https://github.com/obgm/libcoap
-# develop branch as of 11th December 2026
-PKG_VERSION=c03a062d3e5b7d5fb3ee9ad1e8cb35f235145510
+# develop branch as of 20th December 2026
+PKG_VERSION=c19e3f39d32f081359579d93508be7f2ce85239c
 PKG_LICENSE=BSD-2-Clause
 
 include $(RIOTBASE)/pkg/pkg.mk
