@@ -508,6 +508,9 @@ oscore_decode_option_value(const uint8_t *opt_value,
     }
     key_id.s = &(opt_value[offset]);
     cose_encrypt0_set_key_id(cose, &key_id);
+  } else if (offset != option_len) {
+    /* Without the kid flag, nothing may follow the partial IV and kid context */
+    return 0;
   }
   return 1;
 }
