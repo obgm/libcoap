@@ -1122,6 +1122,24 @@ t_parse_uri34(void) {
   CU_ASSERT(uri.query.s == NULL);
 }
 
+static void
+t_llc_short_host(void) {
+  /* One byte short of a full LLC host.  The MAC part still parses, so
+     coap_address_set_llc() used to read the byte after the buffer while
+     picking up the SAP, and reported success. */
+  const char *host_s = "llc[00:11:22:33:44:55]:A";
+  size_t length = strlen(host_s);
+  uint8_t *host = (uint8_t *)malloc(length);
+  coap_address_t addr;
+
+  CU_ASSERT_PTR_NOT_NULL_FATAL(host);
+  memcpy(host, host_s, length);
+
+  CU_ASSERT(coap_address_set_llc(&addr, host, length) == 0);
+
+  free(host);
+}
+
 /* Reconstruct the Uri-Query options with coap_get_query() and compare against
    the expected string. want == NULL expects coap_get_query() to return NULL
    (no Uri-Query option present); an empty want expects a present but empty
@@ -1272,6 +1290,7 @@ t_init_uri_tests(void) {
   URI_TEST(suite, t_parse_uri35);
   URI_TEST(suite, t_parse_uri36);
   URI_TEST(suite, t_parse_uri37);
+  URI_TEST(suite, t_llc_short_host);
 
   return suite;
 }
