@@ -107,6 +107,8 @@ const char *define_list[] = {
   "coap_lock_specific_lock(",
   "coap_lock_specific_unlock(",
   "coap_lock_specific_callback_release(",
+  "COAP_THREAD_SAFE_LOAD(",
+  "COAP_THREAD_SAFE_STORE(",
   "COAP_DEFINE_STR_CONST(",
 };
 

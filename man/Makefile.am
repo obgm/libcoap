@@ -97,7 +97,7 @@ man7_MANS = $(MAN7)
 # Man pages built by a2x based on the NAMES section of the .txt file.
 # Note - this list includes all the defined entries, but a2x only builds the first 10.
 A2X_EXTRA_PAGES_3 = @DOLLAR_SIGN@(shell for fil in $(TXT3) ; do sed -ne '/^NAME/,/^SYNOPSIS/p;/^SYNOPSIS/q' $${fil} | \
-	sed -ne '/coap_/{ s/ *, */\n/g; p }' | sed -ne 's/^\(coap_[a-zA-Z_0-9]\+\).*$$/\1.3/p' ; done)
+	sed -ne '/[cC][oO][aA][pP]_/{ s/ *, */\n/g; p }' | sed -ne 's/^\([cC][oO][aA][pP]_[a-zA-Z_0-9]\+\).*$$/\1.3/p' ; done)
 A2X_EXTRA_PAGES_5 = @DOLLAR_SIGN@(shell for fil in $(TXT5) ; do sed -ne '/^NAME/,/^SYNOPSIS/p;/^SYNOPSIS/q' $${fil} | \
 	sed -ne '/coap-/{ s/ *, */\n/g; p }' | sed -ne 's/^\(coap-[a-zA-Z0-9-]\+\).*$$/\1.5/p' ; done)
 
@@ -257,6 +257,7 @@ install-man: install-man3 install-man5 install-man7
 	@echo ".so man3/coap_string.3" > coap_make_str_const.3
 	@echo ".so man3/coap_string.3" > coap_string_equal.3
 	@echo ".so man3/coap_string.3" > coap_binary_equal.3
+	@echo ".so man3/coap_string.3" > COAP_DEFINE_STR_CONST.3
 	@echo ".so man3/coap_supported.3" > coap_dtls_rpk_is_supported.3
 	@echo ".so man3/coap_supported.3" > coap_epoll_is_supported.3
 	@echo ".so man3/coap_supported.3" > coap_ipv4_is_supported.3
@@ -270,6 +271,7 @@ install-man: install-man3 install-man5 install-man7
 	@echo ".so man3/coap_supported.3" > coap_tls_is_supported.3
 	@echo ".so man3/coap_supported.3" > coap_ws_is_supported.3
 	@echo ".so man3/coap_supported.3" > coap_wss_is_supported.3
+	@echo ".so man3/coap_threads.3" > coap_io_process_remove_threads.3
 	@echo ".so man3/coap_uri.3" > coap_upa_client_fallback.3
 	@echo ".so man3/coap_uri.3" > coap_upa_server_mapping.3
 	@echo ".so man5/coap-client.5" > coap-client-notls.5

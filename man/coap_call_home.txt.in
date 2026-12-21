@@ -110,7 +110,7 @@ EXAMPLES
 #include <coap@LIBCOAP_API_VERSION@/coap.h>
 
 static coap_session_t *call_home_session = NULL;
-static int quit = 0;
+static volatile int quit = 0;
 
 static int
 event_handler(coap_session_t *session COAP_UNUSED,
@@ -133,7 +133,7 @@ event_handler(coap_session_t *session COAP_UNUSED,
   case COAP_EVENT_BAD_PACKET:
   case COAP_EVENT_FIRST_PDU_FAIL:
   case COAP_EVENT_RECONNECT_NO_MORE:
-    quit = 1;
+    COAP_THREAD_SAFE_STORE(quit, 1);
     break;
   case COAP_EVENT_SERVER_SESSION_CONNECTED:
     call_home_session = session;
@@ -179,7 +179,7 @@ get_call_home_session(coap_context_t *context) {
   }
 
   /* Need to wait for a session to come in */
-  while (!quit && !call_home_session) {
+  while (!COAP_THREAD_SAFE_LOAD(quit) && !call_home_session) {
     coap_io_process(context, 1000);
   }
 
@@ -214,8 +214,8 @@ main(int argc, char **argv) {
   coap_session_release(session);
   coap_free_context(context);
   coap_cleanup();
-  return 0;
 
+  return 0;
 }
 ----
 
@@ -312,6 +312,8 @@ main(int argc, char **argv) {
   /* Clean up library usage */
   coap_free_context(context);
   coap_cleanup();
+
+  return 0;
 }
 ----
 

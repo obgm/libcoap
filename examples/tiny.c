@@ -43,12 +43,12 @@ COAP_PSEUDOFP_ENCODE_8_4_DOWN(unsigned int v, int *ls) {
 }
 #define COAP_PSEUDOFP_ENCODE_8_4_UP(v,ls,s) (v < HIBIT ? v : (ls = coap_fls(v) - Nn, (s = (((v + ((1<<ENCODE_HEADER_SIZE<<ls)-1)) >> ls) & MMASK)), s == 0 ? HIBIT + ls + 1 : s + ls))
 
-static int quit = 0;
+static volatile int quit = 0;
 
 /* SIGINT handler: set quit to 1 for graceful termination */
 static void
 handle_sigint(int signum COAP_UNUSED) {
-  quit = 1;
+  COAP_THREAD_SAFE_STORE(quit, 1);
 }
 
 static coap_pdu_t *
@@ -168,7 +168,7 @@ main(int argc, char **argv) {
   sa.sa_handler = SIG_IGN;
   sigaction(SIGPIPE, &sa, NULL);
 
-  while (!quit) {
+  while (!COAP_THREAD_SAFE_LOAD(quit)) {
 
     if (!(pdu = make_pdu(session, rand() & 0xfff)))
       break;

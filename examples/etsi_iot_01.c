@@ -33,8 +33,9 @@
 #define min(a,b) ((a) < (b) ? (a) : (b))
 #endif
 
+static volatile int quit = 0;
+
 /* temporary storage for dynamic resource representations */
-static int quit = 0;
 
 #define COAP_OPT_BLOCK_SZX_MAX 6 /**< allowed maximum for block szx value */
 
@@ -50,7 +51,7 @@ typedef struct {
 /* SIGINT handler: set quit to 1 for graceful termination */
 static void
 handle_sigint(int signum COAP_UNUSED) {
-  quit = 1;
+  COAP_THREAD_SAFE_STORE(quit, 1);
 }
 
 #define INDEX "libcoap server for ETSI CoAP Plugtest, March 2012, Paris\n" \
@@ -625,7 +626,7 @@ main(int argc, char **argv) {
   sa.sa_handler = SIG_IGN;
   sigaction(SIGPIPE, &sa, NULL);
 
-  while (!quit) {
+  while (!COAP_THREAD_SAFE_LOAD(quit)) {
     result = coap_io_process(ctx, COAP_RESOURCE_CHECK_TIME * 1000);
     if (result >= 0) {
       /* coap_check_resource_list( ctx ); */

@@ -99,16 +99,6 @@ extern "C" {
  * Atomics are not portable to all supported compilers, so just tell
  * ThreadSanitizer not to report these accesses in the particular function.
  */
-#if defined(__SANITIZE_THREAD__)
-#define COAP_FUNC_NO_TSAN __attribute__((no_sanitize_thread))
-#elif defined(__has_feature)
-#if __has_feature(thread_sanitizer)
-#define COAP_FUNC_NO_TSAN __attribute__((no_sanitize("thread")))
-#endif
-#endif
-#ifndef COAP_FUNC_NO_TSAN
-#define COAP_FUNC_NO_TSAN
-#endif
 
 #ifndef COAP_THREAD_KILL_SIG
 #define COAP_THREAD_KILL_SIG SIGINT
@@ -123,7 +113,7 @@ extern "C" {
  */
 typedef struct coap_lock_t {
   coap_mutex_t mutex;
-  coap_thread_pid_t pid;
+  volatile coap_thread_pid_t pid;
   const char *lock_file;
   unsigned int lock_line;
   unsigned int unlock_line;
@@ -341,7 +331,7 @@ extern coap_lock_t global_lock;
  */
 typedef struct coap_lock_t {
   coap_mutex_t mutex;
-  coap_thread_pid_t pid;
+  volatile coap_thread_pid_t pid;
   uint32_t in_callback;
   volatile uint32_t lock_count;
 } coap_lock_t;

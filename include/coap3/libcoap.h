@@ -85,6 +85,22 @@ extern "C" {
 #  endif
 #endif
 
+#ifndef COAP_THREAD_SAFE_STORE
+#  if defined(__GNUC__) || defined(__clang__)
+#    define COAP_THREAD_SAFE_STORE(var, value) __atomic_store_n(&(var), (value), __ATOMIC_RELAXED)
+#  else /* !__GNUC__ && !__clang__ */
+#    define COAP_THREAD_SAFE_STORE(var, value) (var) = (value)
+#  endif /* !__GNUC__ && !__clang__ */
+#endif /* !COAP_THREAD_SAFE_STORE */
+
+#ifndef COAP_THREAD_SAFE_LOAD
+#  if defined(__GNUC__) || defined(__clang__)
+#    define COAP_THREAD_SAFE_LOAD(var) __atomic_load_n(&(var), __ATOMIC_RELAXED)
+#  else /* !__GNUC__ && !__clang__ */
+#    define COAP_THREAD_SAFE_LOAD(var) (var)
+#  endif /* !__GNUC__ && !__clang__ */
+#endif /* !COAP_THREAD_SAFE_LOAD */
+
 #ifndef COAP_API
 #define COAP_API
 #endif

@@ -179,12 +179,12 @@ static int call_home = 0;
 static coap_session_t *call_home_session = NULL;
 #endif /* COAP_SERVER_SUPPORT */
 
-static int quit = 0;
+static volatile int quit = 0;
 
 /* SIGINT handler: set quit to 1 for graceful termination */
 static void
 handle_sigint(int signum COAP_UNUSED) {
-  quit = 1;
+  COAP_THREAD_SAFE_STORE(quit, 1);
   coap_send_recv_terminate();
 }
 
@@ -387,10 +387,10 @@ event_handler(coap_session_t *session COAP_UNUSED,
   case COAP_EVENT_WS_CLOSED:
   case COAP_EVENT_BAD_PACKET:
   case COAP_EVENT_BLOCK_ISSUE:
-    quit = 1;
+    COAP_THREAD_SAFE_STORE(quit, 1);
     break;
   case COAP_EVENT_FIRST_PDU_FAIL:
-    quit = 1;
+    COAP_THREAD_SAFE_STORE(quit, 1);
     coap_log_err("cannot send CoAP pdu\n");
     break;
   case COAP_EVENT_SERVER_SESSION_CONNECTED:
@@ -418,7 +418,7 @@ event_handler(coap_session_t *session COAP_UNUSED,
   default:
     break;
   }
-  if (quit)
+  if (COAP_THREAD_SAFE_LOAD(quit))
     coap_send_recv_terminate();
   return 0;
 }
@@ -443,21 +443,21 @@ nack_handler(coap_session_t *session COAP_UNUSED,
   case COAP_NACK_TOO_MANY_RETRIES:
     coap_log_err("cannot send CoAP pdu\n");
     if (!reconnect_secs)
-      quit = 1;
+      COAP_THREAD_SAFE_STORE(quit, 1);
     break;
   case COAP_NACK_WS_FAILED:
   case COAP_NACK_TLS_LAYER_FAILED:
   case COAP_NACK_WS_LAYER_FAILED:
     coap_log_err("cannot send CoAP pdu\n");
-    quit = 1;
+    COAP_THREAD_SAFE_STORE(quit, 1);
     break;
   case COAP_NACK_RST:
     coap_log_info("received RST pdu response\n");
-    quit = 1;
+    COAP_THREAD_SAFE_STORE(quit, 1);
     break;
   case COAP_NACK_BAD_RESPONSE:
     coap_log_info("received bad response pdu\n");
-    quit = 1;
+    COAP_THREAD_SAFE_STORE(quit, 1);
     break;
   case COAP_NACK_ICMP_ISSUE:
   default:
@@ -1883,7 +1883,7 @@ get_call_home_session(coap_context_t *ctx,
 
   if (have_ep) {
     /* Need to wait for a session to come in */
-    while (!quit && !call_home_session) {
+    while (!COAP_THREAD_SAFE_LOAD(quit) && !call_home_session) {
       coap_io_process(ctx, 1000);
     }
     session = call_home_session;
@@ -2448,7 +2448,7 @@ main(int argc, char **argv) {
       wait_ms -= result;
     } else {
       wait_ms = 0;
-      quit = 1;
+      COAP_THREAD_SAFE_STORE(quit, 1);
     }
   } else {
     switch (result) {
@@ -2477,17 +2477,17 @@ main(int argc, char **argv) {
       coap_log_info("coap_send_recv: Invalid return value %d\n", result);
       break;
     }
-    quit = 1;
+    COAP_THREAD_SAFE_STORE(quit, 1);
   }
   coap_delete_pdu(pdu);
   coap_delete_pdu(resp_pdu);
 
   if (!is_mcast && !doing_observe && repeat_count == 1) {
-    quit = 1;
+    COAP_THREAD_SAFE_STORE(quit, 1);
   }
   repeat_count--;
 
-  while (!quit &&                /* immediate quit not required .. and .. */
+  while (!COAP_THREAD_SAFE_LOAD(quit) && /* immediate quit not required .. and .. */
          (tracked_tokens_count || /* token not responded to or still observe */
           is_mcast ||             /* mcast active */
           repeat_count ||         /* more repeat transmissions to go */
@@ -2567,7 +2567,7 @@ main(int argc, char **argv) {
             if (reconnect_secs)
               ready = 1;
             else
-              quit = 1;
+              COAP_THREAD_SAFE_STORE(quit, 1);
           }
           repeat_count--;
         }
@@ -2583,7 +2583,6 @@ finish:
   /* Clean up library usage */
   coap_session_release(session);
   coap_free_context(ctx);
-  coap_cleanup();
 
   /* Clean up local usage */
   coap_free(ca_mem);
@@ -2609,6 +2608,7 @@ finish:
     fclose(oscore_seq_num_fp);
   close_output();
 
+  coap_cleanup();
   return exit_code;
 
 failed:

@@ -64,13 +64,13 @@ static ip6_addr_t v6group;
 #endif /* LWIP_IPV6_MLD */
 #endif /* LWIP_IPV6 */
 
-static int quit = 0;
+static volatile int quit = 0;
 
 void
 handle_sigint(int signum) {
   (void)signum;
 
-  quit = 1;
+  COAP_THREAD_SAFE_STORE(quit, 1);
 }
 
 /*
@@ -192,7 +192,7 @@ main(int argc, char **argv) {
 
   printf("Server Application started.\n");
 
-  while (!quit) {
+  while (!COAP_THREAD_SAFE_LOAD(quit)) {
     server_coap_poll();
   }
   server_coap_finished();

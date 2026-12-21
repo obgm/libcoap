@@ -144,7 +144,7 @@ static volatile int quit = 0;
 /* SIGINT handler: set quit to 1 for graceful termination */
 static void
 handle_sigint(int signum COAP_UNUSED) {
-  quit = 1;
+  COAP_THREAD_SAFE_STORE(quit, 1);
   coap_send_recv_terminate();
 #if NUM_SERVER_THREADS
   coap_io_process_terminate_loop();
@@ -896,7 +896,7 @@ main(int argc, char **argv) {
     coap_log_err("coap_io_process_loop: Failed\n");
   }
 #else
-  while (!quit) {
+  while (!COAP_THREAD_SAFE_LOAD(quit)) {
     int result;
 
     result = coap_io_process(ctx, COAP_RESOURCE_CHECK_TIME * 1000);

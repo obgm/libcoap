@@ -27,7 +27,7 @@
 static coap_context_t *main_coap_context = NULL;
 static coap_optlist_t *optlist = NULL;
 
-static int quit = 0;
+static volatile int quit = 0;
 
 static coap_response_t
 message_handler(coap_session_t *session,
@@ -46,7 +46,7 @@ message_handler(coap_session_t *session,
     printf("%*.*s", (int)len, (int)len, (const char *)data);
     if (len + offset == total) {
       printf("\n");
-      quit = 1;
+      COAP_THREAD_SAFE_STORE(quit, 1);
     }
   }
   return COAP_RESPONSE_OK;
@@ -64,7 +64,7 @@ nack_handler(coap_session_t *session COAP_UNUSED,
   case COAP_NACK_RST:
   case COAP_NACK_TLS_FAILED:
     coap_log_err("cannot send CoAP pdu\n");
-    quit = 1;
+    COAP_THREAD_SAFE_STORE(quit, 1);
     break;
   case COAP_NACK_ICMP_ISSUE:
   default:
@@ -262,5 +262,5 @@ client_coap_finished(void) {
 int
 client_coap_poll(void) {
   coap_io_process(main_coap_context, 1000);
-  return quit;
+  return COAP_THREAD_SAFE_LOAD(quit);
 }

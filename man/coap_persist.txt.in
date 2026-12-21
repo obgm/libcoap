@@ -470,10 +470,11 @@ main(int argc, char *argv[]) {
     }
   }
   coap_persist_stop(ctx);
+
   coap_free_context(ctx);
   coap_cleanup();
-  exit(0);
 
+  exit(0);
 }
 ----
 
