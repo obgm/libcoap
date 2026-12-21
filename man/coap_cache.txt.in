@@ -405,6 +405,7 @@ main(int argc, char *argv[]) {
   /* ... */
   coap_cleanup();
 
+  return 0;
 }
 ----
 

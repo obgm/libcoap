@@ -1141,7 +1141,7 @@ void coap_reset_doing_first(coap_session_t *session);
 
 /**@}*/
 
-extern int coap_started;
+extern volatile int coap_started;
 extern uint8_t coap_unique_id[8];
 
 #ifdef __cplusplus

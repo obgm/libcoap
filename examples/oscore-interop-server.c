@@ -64,7 +64,7 @@ static coap_oscore_conf_t *oscore_conf;
 static int doing_oscore = 0;
 
 /* set to 1 to request clean server shutdown */
-static int quit = 0;
+static volatile int quit = 0;
 
 static coap_resource_t *r_observe_1;
 static coap_resource_t *r_observe_2;
@@ -77,7 +77,7 @@ static uint32_t csm_max_message_size = 0;
 /* SIGINT handler: set quit to 1 for graceful termination */
 static void
 handle_sigint(int signum COAP_UNUSED) {
-  quit = 1;
+  COAP_THREAD_SAFE_STORE(quit, 1);
 }
 
 #define INDEX "This is a OSCORE test server made with libcoap " \
@@ -698,7 +698,7 @@ main(int argc, char **argv) {
 
   wait_ms = COAP_RESOURCE_CHECK_TIME * 1000;
 
-  while (!quit) {
+  while (!COAP_THREAD_SAFE_LOAD(quit)) {
     int result;
 
     if (coap_fd != -1) {

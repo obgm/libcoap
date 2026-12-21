@@ -894,6 +894,7 @@ main(int argc, char *argv[]) {
   coap_free_context(context);
   coap_cleanup();
 
+  return 0;
 }
 ----
 

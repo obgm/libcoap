@@ -430,6 +430,7 @@ coap_malloc_type(coap_memory_tag_t type, size_t size) {
     coap_log_warn("coap_malloc_type: Failure (no free blocks) for type %d\n",
                   type);
 #if COAP_MEMORY_TYPE_TRACK
+  coap_mutex_lock(&m_mem_track);
   assert(type < COAP_MEM_TAG_LAST);
   if (ptr) {
     track_counts[type]++;
@@ -438,6 +439,7 @@ coap_malloc_type(coap_memory_tag_t type, size_t size) {
   } else {
     fail_counts[type]++;
   }
+  coap_mutex_unlock(&m_mem_track);
 #endif /* COAP_MEMORY_TYPE_TRACK */
   return ptr;
 }
@@ -445,9 +447,11 @@ coap_malloc_type(coap_memory_tag_t type, size_t size) {
 void
 coap_free_type(coap_memory_tag_t type, void *object) {
 #if COAP_MEMORY_TYPE_TRACK
+  coap_mutex_lock(&m_mem_track);
   assert(type < COAP_MEM_TAG_LAST);
   if (object)
     track_counts[type]--;
+  coap_mutex_unlock(&m_mem_track);
 #endif /* COAP_MEMORY_TYPE_TRACK */
   if (object != NULL)
     memarray_free(get_container(type), object);
@@ -493,6 +497,7 @@ coap_malloc_type(coap_memory_tag_t type, size_t size) {
   (void)type;
   ptr = k_malloc(size);
 #if COAP_MEMORY_TYPE_TRACK
+  coap_mutex_lock(&m_mem_track);
   assert(type < COAP_MEM_TAG_LAST);
   if (ptr) {
     track_counts[type]++;
@@ -501,6 +506,7 @@ coap_malloc_type(coap_memory_tag_t type, size_t size) {
   } else {
     fail_counts[type]++;
   }
+  coap_mutex_unlock(&m_mem_track);
 #endif /* COAP_MEMORY_TYPE_TRACK */
   return ptr;
 }
@@ -521,6 +527,7 @@ coap_realloc_type(coap_memory_tag_t type, void *p, size_t size) {
   }
 #endif /* KERNEL_VERSION_NUMBER < 0x30700 */
 #if COAP_MEMORY_TYPE_TRACK
+  coap_mutex_lock(&m_mem_track);
   if (ptr) {
     assert(type < COAP_MEM_TAG_LAST);
     if (!p)
@@ -530,6 +537,7 @@ coap_realloc_type(coap_memory_tag_t type, void *p, size_t size) {
   } else {
     fail_counts[type]++;
   }
+  coap_mutex_unlock(&m_mem_track);
 #endif /* COAP_MEMORY_TYPE_TRACK */
   return ptr;
 }
@@ -538,9 +546,11 @@ void
 coap_free_type(coap_memory_tag_t type, void *p) {
   (void)type;
 #if COAP_MEMORY_TYPE_TRACK
+  coap_mutex_lock(&m_mem_track);
   assert(type < COAP_MEM_TAG_LAST);
   if (p)
     track_counts[type]--;
+  coap_mutex_unlock(&m_mem_track);
 #endif /* COAP_MEMORY_TYPE_TRACK */
   k_free(p);
 }
@@ -572,6 +582,7 @@ coap_malloc_type(coap_memory_tag_t type, size_t size) {
   (void)type;
   ptr = MEM_ALLOC_SPIRAM(size);
 #if COAP_MEMORY_TYPE_TRACK
+  coap_mutex_lock(&m_mem_track);
   assert(type < COAP_MEM_TAG_LAST);
   if (ptr) {
     track_counts[type]++;
@@ -580,6 +591,7 @@ coap_malloc_type(coap_memory_tag_t type, size_t size) {
   } else {
     fail_counts[type]++;
   }
+  coap_mutex_unlock(&m_mem_track);
 #endif /* COAP_MEMORY_TYPE_TRACK */
   return ptr;
 }
@@ -591,6 +603,7 @@ coap_realloc_type(coap_memory_tag_t type, void *p, size_t size) {
   (void)type;
   ptr = MEM_REALLOC_SPIRAM(p, size);
 #if COAP_MEMORY_TYPE_TRACK
+  coap_mutex_lock(&m_mem_track);
   if (ptr) {
     assert(type < COAP_MEM_TAG_LAST);
     if (!p)
@@ -600,6 +613,7 @@ coap_realloc_type(coap_memory_tag_t type, void *p, size_t size) {
   } else {
     fail_counts[type]++;
   }
+  coap_mutex_unlock(&m_mem_track);
 #endif /* COAP_MEMORY_TYPE_TRACK */
   return ptr;
 }
@@ -608,9 +622,11 @@ void
 coap_free_type(coap_memory_tag_t type, void *p) {
   (void)type;
 #if COAP_MEMORY_TYPE_TRACK
+  coap_mutex_lock(&m_mem_track);
   assert(type < COAP_MEM_TAG_LAST);
   if (p)
     track_counts[type]--;
+  coap_mutex_unlock(&m_mem_track);
 #endif /* COAP_MEMORY_TYPE_TRACK */
   MEM_FREE_SPIRAM(p);
 }
@@ -630,6 +646,7 @@ coap_malloc_type(coap_memory_tag_t type, size_t size) {
   (void)type;
   ptr = malloc(size);
 #if COAP_MEMORY_TYPE_TRACK
+  coap_mutex_lock(&m_mem_track);
   assert(type < COAP_MEM_TAG_LAST);
   if (ptr) {
     track_counts[type]++;
@@ -638,6 +655,7 @@ coap_malloc_type(coap_memory_tag_t type, size_t size) {
   } else {
     fail_counts[type]++;
   }
+  coap_mutex_unlock(&m_mem_track);
 #endif /* COAP_MEMORY_TYPE_TRACK */
   return ptr;
 }
@@ -649,6 +667,7 @@ coap_realloc_type(coap_memory_tag_t type, void *p, size_t size) {
   (void)type;
   ptr = realloc(p, size);
 #if COAP_MEMORY_TYPE_TRACK
+  coap_mutex_lock(&m_mem_track);
   if (ptr) {
     assert(type < COAP_MEM_TAG_LAST);
     if (!p)
@@ -658,6 +677,7 @@ coap_realloc_type(coap_memory_tag_t type, void *p, size_t size) {
   } else {
     fail_counts[type]++;
   }
+  coap_mutex_unlock(&m_mem_track);
 #endif /* COAP_MEMORY_TYPE_TRACK */
   return ptr;
 }
@@ -666,9 +686,11 @@ void
 coap_free_type(coap_memory_tag_t type, void *p) {
   (void)type;
 #if COAP_MEMORY_TYPE_TRACK
+  coap_mutex_lock(&m_mem_track);
   assert(type < COAP_MEM_TAG_LAST);
   if (p)
     track_counts[type]--;
+  coap_mutex_unlock(&m_mem_track);
 #endif /* COAP_MEMORY_TYPE_TRACK */
   free(p);
 }
@@ -687,6 +709,7 @@ coap_malloc_type(coap_memory_tag_t type, size_t size) {
   void *ptr = heapmem_alloc(size);
 
 #if COAP_MEMORY_TYPE_TRACK
+  coap_mutex_lock(&m_mem_track);
   assert(type < COAP_MEM_TAG_LAST);
   if (ptr) {
     track_counts[type]++;
@@ -695,6 +718,7 @@ coap_malloc_type(coap_memory_tag_t type, size_t size) {
   } else {
     fail_counts[type]++;
   }
+  coap_mutex_unlock(&m_mem_track);
 #endif /* COAP_MEMORY_TYPE_TRACK */
   return ptr;
 }
@@ -703,6 +727,7 @@ void *
 coap_realloc_type(coap_memory_tag_t type, void *p, size_t size) {
   void *ptr = heapmem_realloc(p, size);
 #if COAP_MEMORY_TYPE_TRACK
+  coap_mutex_lock(&m_mem_track);
   if (ptr) {
     assert(type < COAP_MEM_TAG_LAST);
     if (!p)
@@ -712,6 +737,7 @@ coap_realloc_type(coap_memory_tag_t type, void *p, size_t size) {
   } else {
     fail_counts[type]++;
   }
+  coap_mutex_unlock(&m_mem_track);
 #endif /* COAP_MEMORY_TYPE_TRACK */
   return ptr;
 }
@@ -719,9 +745,11 @@ coap_realloc_type(coap_memory_tag_t type, void *p, size_t size) {
 void
 coap_free_type(coap_memory_tag_t type, void *ptr) {
 #if COAP_MEMORY_TYPE_TRACK
+  coap_mutex_lock(&m_mem_track);
   assert(type < COAP_MEM_TAG_LAST);
   if (ptr)
     track_counts[type]--;
+  coap_mutex_unlock(&m_mem_track);
 #endif /* COAP_MEMORY_TYPE_TRACK */
   if (ptr)
     heapmem_free(ptr);
@@ -736,6 +764,7 @@ coap_dump_memory_type_counts(coap_log_t level) {
 #if COAP_MEMORY_TYPE_TRACK
   int i;
 
+  coap_mutex_lock(&m_mem_track);
   coap_log(level, "*  Memory type counts\n");
   for (i = 0; i < COAP_MEM_TAG_LAST; i++) {
     const char *name = "?";
@@ -778,6 +807,7 @@ coap_dump_memory_type_counts(coap_log_t level) {
     coap_log(level, "*    %-20s in-use %3d peak %3d failed %2d\n",
              name, track_counts[i], peak_counts[i], fail_counts[i]);
   }
+  coap_mutex_unlock(&m_mem_track);
 #else /* COAP_MEMORY_TYPE_TRACK */
   (void)level;
 #endif /* COAP_MEMORY_TYPE_TRACK */

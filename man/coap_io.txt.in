@@ -325,13 +325,13 @@ main(int argc, char *argv[]) {
     }
     /* Do any other housekeeping */
   }
-  coap_free_context(ctx);
-  coap_cleanup();
 
   /* Do any other cleanup */
 
-  exit(0);
+  coap_free_context(ctx);
+  coap_cleanup();
 
+  exit(0);
 }
 ----
 
@@ -384,13 +384,13 @@ main(int argc, char *argv[]) {
 
     /* Do any other housekeeping */
   }
-  coap_free_context(ctx);
-  coap_cleanup();
 
   /* Do any other cleanup */
 
-  exit(0);
+  coap_free_context(ctx);
+  coap_cleanup();
 
+  exit(0);
 }
 ----
 
@@ -459,13 +459,13 @@ main(int argc, char *argv[]) {
     }
     /* Do any other housekeeping */
   }
-  coap_free_context(ctx);
-  coap_cleanup();
 
   /* Do any other cleanup */
 
-  exit(0);
+  coap_free_context(ctx);
+  coap_cleanup();
 
+  exit(0);
 }
 ----
 
@@ -550,13 +550,13 @@ main(int argc, char *argv[]) {
   if (epoll_ctl(epoll_fd, EPOLL_CTL_DEL, coap_fd, &ev) == -1) {
     coap_log_debug("epoll_ctl: %s (%d)\n", coap_socket_strerror(), errno);
   }
-  coap_free_context(ctx);
-  coap_cleanup();
 
   /* Do any other cleanup */
 
-  exit(0);
+  coap_free_context(ctx);
+  coap_cleanup();
 
+  exit(0);
 }
 ----
 

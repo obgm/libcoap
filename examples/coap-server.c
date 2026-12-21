@@ -218,7 +218,7 @@ static int example_data_media_type = COAP_MEDIATYPE_TEXT_PLAIN;
 /* SIGINT handler: set quit to 1 for graceful termination */
 static void
 handle_sigint(int signum COAP_UNUSED) {
-  quit = 1;
+  COAP_THREAD_SAFE_STORE(quit, 1);
   coap_send_recv_terminate();
 #if NUM_SERVER_THREADS
   coap_io_process_terminate_loop();
@@ -233,7 +233,7 @@ handle_sigint(int signum COAP_UNUSED) {
  */
 static void
 handle_sigusr2(int signum COAP_UNUSED) {
-  quit = 1;
+  COAP_THREAD_SAFE_STORE(quit, 1);
   keep_persist = 1;
 #if NUM_SERVER_THREADS
   coap_io_process_terminate_loop();
@@ -3262,7 +3262,7 @@ main(int argc, char **argv) {
     nfds = coap_fd + 1;
   }
 
-  while (!quit) {
+  while (!COAP_THREAD_SAFE_LOAD(quit)) {
     int result;
     coap_tick_t now;
 

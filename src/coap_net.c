@@ -103,7 +103,7 @@
 /** creates a Qx.FRAC_BITS from session's 'ack_timeout' */
 #define ACK_TIMEOUT Q(FRAC_BITS, session->ack_timeout)
 
-static int send_recv_terminate = 0;
+static volatile int send_recv_terminate = 0;
 
 COAP_STATIC_INLINE coap_queue_t *
 coap_malloc_node(void) {
@@ -2315,7 +2315,7 @@ coap_send_internal(coap_session_t *session, coap_pdu_t *pdu, coap_pdu_t *request
       while (1) {
         uint32_t timeout_ms;
 
-        if (send_recv_terminate || session->disconnect_pending) {
+        if (COAP_THREAD_SAFE_LOAD(send_recv_terminate) || session->disconnect_pending) {
           goto error;
         }
 
@@ -2487,7 +2487,7 @@ error:
 
 void
 coap_send_recv_terminate(void) {
-  send_recv_terminate = 1;
+  COAP_THREAD_SAFE_STORE(send_recv_terminate, 1);
 }
 
 COAP_API int
@@ -5868,7 +5868,7 @@ coap_check_async(coap_context_t *context, coap_tick_t now, coap_tick_t *tim_rem)
 #endif /* COAP_ASYNC_SUPPORT */
 #endif /* COAP_SERVER_SUPPORT */
 
-int coap_started = 0;
+volatile int coap_started = 0;
 uint8_t coap_unique_id[8] = { 0 };
 
 #if COAP_THREAD_SAFE
@@ -5882,6 +5882,7 @@ coap_lock_t global_lock;
 coap_mutex_t m_show_pdu;
 coap_mutex_t m_log_impl;
 coap_mutex_t m_io_threads;
+coap_mutex_t m_mem_track;
 #endif /* COAP_THREAD_SAFE */
 
 void
@@ -5891,15 +5892,16 @@ coap_startup(void) {
   uint64_t us;
 #endif /* !WITH_CONTIKI */
 
-  if (coap_started)
+  if (COAP_THREAD_SAFE_LOAD(coap_started))
     return;
-  coap_started = 1;
+  COAP_THREAD_SAFE_STORE(coap_started, 1);
 
 #if COAP_THREAD_SAFE
   coap_lock_init(&global_lock);
   coap_mutex_init(&m_show_pdu);
   coap_mutex_init(&m_log_impl);
   coap_mutex_init(&m_io_threads);
+  coap_mutex_init(&m_mem_track);
 #endif /* COAP_THREAD_SAFE */
 
 #if defined(HAVE_WINSOCK2_H)
@@ -5954,13 +5956,15 @@ coap_cleanup(void) {
   coap_upa_client_fallback_chain = NULL;
   coap_delete_upa_chain(coap_upa_server_mapping_chain);
   coap_upa_server_mapping_chain = NULL;
+
+  coap_debug_reset();
+
 #if COAP_THREAD_SAFE
   coap_mutex_destroy(&m_show_pdu);
   coap_mutex_destroy(&m_log_impl);
   coap_mutex_destroy(&m_io_threads);
+  coap_mutex_destroy(&m_mem_track);
 #endif /* COAP_THREAD_SAFE */
-
-  coap_debug_reset();
 }
 
 void

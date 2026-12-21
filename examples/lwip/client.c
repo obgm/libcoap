@@ -48,13 +48,13 @@
 #if LWIP_IPV4
 static ip4_addr_t ipaddr, netmask, gw;
 #endif /* LWIP_IPV4 */
-static int quit = 0;
+static volatile int quit = 0;
 
 static void
 handle_sigint(int signum) {
   (void)signum;
 
-  quit = 1;
+  COAP_THREAD_SAFE_STORE(quit, 1);
 }
 
 /*
@@ -152,12 +152,12 @@ main(int argc, char **argv) {
 
   printf("Client Application started.\n");
 
-  while (!quit && !no_more) {
+  while (!COAP_THREAD_SAFE_LOAD(quit) && !no_more) {
     no_more = client_coap_poll();
   }
 
   client_coap_finished();
   printf("Client Application finished.\n");
-  quit = 0;
+  COAP_THREAD_SAFE_STORE(quit, 0);
   exit(0);
 }

@@ -17,28 +17,28 @@
 
 #if COAP_THREAD_SAFE
 #if COAP_THREAD_RECURSIVE_CHECK
-COAP_FUNC_NO_TSAN void
+void
 coap_lock_unlock_func(coap_lock_t *lock, const char *file, int line) {
-  assert(coap_thread_pid == lock->pid);
+  assert(coap_thread_pid == COAP_THREAD_SAFE_LOAD(lock->pid));
   if (lock->in_callback) {
     assert(lock->lock_count > 0);
     lock->lock_count--;
   } else {
-    lock->pid = 0;
+    COAP_THREAD_SAFE_STORE(lock->pid, 0);
     lock->unlock_file = file;
     lock->unlock_line = line;
     coap_mutex_unlock(&lock->mutex);
   }
 }
 
-COAP_FUNC_NO_TSAN int
+int
 coap_lock_lock_func(coap_lock_t *lock, const char *file, int line) {
-  if (!coap_started) {
+  if (!COAP_THREAD_SAFE_LOAD(coap_started)) {
     /* libcoap not initialized with coap_startup() */
     return 0;
   }
   if (coap_mutex_trylock(&lock->mutex)) {
-    if (coap_thread_pid == lock->pid) {
+    if (coap_thread_pid == COAP_THREAD_SAFE_LOAD(lock->pid)) {
       /* This thread locked the mutex */
       if (lock->in_callback) {
         /* This is called from within an app callback */
@@ -56,7 +56,7 @@ coap_lock_lock_func(coap_lock_t *lock, const char *file, int line) {
   }
   /* Just got the lock, so should not be in a locked callback */
   assert(!lock->in_callback);
-  lock->pid = coap_thread_pid;
+  COAP_THREAD_SAFE_STORE(lock->pid, coap_thread_pid);
   lock->lock_file = file;
   lock->lock_line = line;
   return 1;
@@ -64,19 +64,19 @@ coap_lock_lock_func(coap_lock_t *lock, const char *file, int line) {
 
 #else /* ! COAP_THREAD_RECURSIVE_CHECK */
 
-COAP_FUNC_NO_TSAN void
+void
 coap_lock_unlock_func(coap_lock_t *lock) {
-  assert(coap_thread_pid == lock->pid);
+  assert(coap_thread_pid == COAP_THREAD_SAFE_LOAD(lock->pid));
   if (lock->in_callback) {
     assert(lock->lock_count > 0);
     lock->lock_count--;
   } else {
-    lock->pid = 0;
+    COAP_THREAD_SAFE_STORE(lock->pid, 0);
     coap_mutex_unlock(&lock->mutex);
   }
 }
 
-COAP_FUNC_NO_TSAN int
+int
 coap_lock_lock_func(coap_lock_t *lock) {
   if (!coap_started) {
     /* libcoap not initialized with coap_startup() */
@@ -86,7 +86,7 @@ coap_lock_lock_func(coap_lock_t *lock) {
    * Some OS do not have support for coap_mutex_trylock() so
    * cannot use that here and have to rely on lock-pid being stable
    */
-  if (lock->in_callback && coap_thread_pid == lock->pid) {
+  if (lock->in_callback && coap_thread_pid == COAP_THREAD_SAFE_LOAD(lock->pid)) {
     lock->lock_count++;
     assert(lock->in_callback == lock->lock_count);
     return 1;
@@ -94,7 +94,7 @@ coap_lock_lock_func(coap_lock_t *lock) {
   coap_mutex_lock(&lock->mutex);
   /* Just got the lock, so should not be in a locked callback */
   assert(!lock->in_callback);
-  lock->pid = coap_thread_pid;
+  COAP_THREAD_SAFE_STORE(lock->pid, coap_thread_pid);
   return 1;
 }
 #endif /* ! COAP_THREAD_RECURSIVE_CHECK */
@@ -154,10 +154,13 @@ static coap_sig_handler_t old_sigint_handler = SIG_IGN;
 
 static void
 coap_thread_sigint_handler(int signum) {
+  int saved_errno = errno;
+
   coap_thread_quit = 1;
   if (old_sigint_handler != SIG_IGN && old_sigint_handler != SIG_DFL) {
     old_sigint_handler(signum);
   }
+  errno = saved_errno;
 }
 
 #ifndef _WIN32

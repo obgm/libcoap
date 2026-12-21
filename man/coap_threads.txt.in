@@ -14,7 +14,9 @@ coap_threads,
 coap_io_process_loop,
 coap_io_process_terminate_loop,
 coap_io_process_configure_threads,
-coap_io_process_remove_threads
+coap_io_process_remove_threads,
+COAP_THREAD_SAFE_LOAD,
+COAP_THREAD_SAFE_STORE
 - Work with CoAP threads
 
 SYNOPSIS
@@ -31,6 +33,10 @@ uint32_t _timeout_ms_, uint32_t _thread_count_);*
 uint32_t _thread_count_);*
 
 *void coap_io_process_remove_threads(coap_context_t *_context_);*
+
+*void *COAP_THREAD_SAFE_LOAD(_var_);*
+
+*void COAP_THREAD_SAFE_STORE(_var_, _value_);*
 
 For specific (D)TLS library support, link with
 *-lcoap-@LIBCOAP_API_VERSION@-notls*, *-lcoap-@LIBCOAP_API_VERSION@-gnutls*,
@@ -169,10 +175,35 @@ threads created by *coap_io_process_configure_threads*() for _context_.
 For most environments, the additional threads are killed off with SIGINT.
 *coap_io_process_remove_threads*() is always called by *coap_free_context*(3).
 
+*Function: COAP_THREAD_SAFE_LOAD()*
+
+The *COAP_THREAD_SAFE_LOAD*() function is used atomically load in and return
+the value in the type definition of the variable _var_.  This may be needed
+where different threads update _var_ outside of the protection of a common mutex.
+
+Typically needed for variables updated by *COAP_THREAD_SAFE_STORE*().
+
+If the compiler (i.e. not gcc or cmake) does not support C99 atomic functions,
+then this just becomes the variable reference _var_.
+
+*Function: COAP_THREAD_SAFE_STORE()*
+
+The *COAP_THREAD_SAFE_STORE*() function is used atomically store the _value_
+into the variable _var_.  This may be needed where different threads update
+_var_ outside of the protection of a common mutex.
+
+Typically needed within signal handling functions.
+
+If the compiler (i.e. not gcc or cmake) does not support C99 atomic functions,
+then this just becomes _var_ = _value_.
+
 RETURN VALUES
 -------------
 *coap_io_process_loop*(), *coap_io_process_configure_threads*() return 1 on success
 else 0 on failure.
+
+*COAP_THREAD_SAFE_LOAD*() returns the value of the provided variable after an atomic
+read.
 
 EXAMPLES
 --------
@@ -202,7 +233,7 @@ static time_t my_clock_base = 0;
 /* SIGINT handler: set quit to 1 for graceful termination */
 static void
 handle_sigint(int signum COAP_UNUSED) {
-  quit = 1;
+  COAP_THREAD_SAFE_STORE(quit, 1);
 #if NUM_SERVER_THREADS
   coap_io_process_terminate_loop();
 #endif /* NUM_SERVER_THREADS */
@@ -332,7 +363,7 @@ main(int argc, char **argv) {
     coap_log_err("coap_io_process_loop: Startup failed\n");
   }
 #else /* ! NUM_SERVER_THREADS */
-  while (!quit) {
+  while (!COAP_THREAD_SAFE_LOAD(quit)) {
     unsigned int next_sec_ms;
     int result;
     coap_tick_t now;
