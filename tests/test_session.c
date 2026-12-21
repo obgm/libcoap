@@ -1363,6 +1363,87 @@ done:
 }
 
 #if COAP_SERVER_SUPPORT
+/* Only a RST for a CON in the sendqueue frees an NSTART slot. A RST for a
+ * NON must leave a delayed CON waiting until the outstanding CON is done. */
+static void
+t_session_rst_nstart(void) {
+  coap_context_t *l_ctx;
+  coap_session_t *l_session;
+  coap_address_t saddr;
+  coap_pdu_t *pdu;
+  coap_mid_t non_mid;
+  coap_mid_t con_mid;
+  coap_mid_t delayed_mid;
+  uint8_t token;
+  uint8_t rst[] = { 0x70, 0x00, 0x00, 0x00 };
+
+  coap_address_init(&saddr);
+  saddr.size = sizeof(struct sockaddr_in6);
+  saddr.addr.sin6.sin6_family = AF_INET6;
+  saddr.addr.sin6.sin6_addr = in6addr_loopback;
+  saddr.addr.sin6.sin6_port = htons(20024);
+
+  l_ctx = coap_new_context(NULL);
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(l_ctx);
+  /* Something to receive the requests */
+  CU_ASSERT_PTR_NOT_NULL(coap_new_endpoint(l_ctx, &saddr, COAP_PROTO_UDP));
+  l_session = coap_new_client_session(l_ctx, NULL, &saddr, COAP_PROTO_UDP);
+  CU_ASSERT_PTR_NOT_NULL(l_session);
+  if (!l_session)
+    goto done;
+  CU_ASSERT(COAP_NSTART(l_session) == 1);
+
+  token = 1;
+  pdu = coap_new_pdu(COAP_MESSAGE_NON, COAP_REQUEST_CODE_GET, l_session);
+  CU_ASSERT_PTR_NOT_NULL(pdu);
+  if (!pdu)
+    goto done;
+  coap_add_token(pdu, 1, &token);
+  non_mid = coap_send(l_session, pdu);
+  CU_ASSERT(non_mid != COAP_INVALID_MID);
+
+  token = 2;
+  pdu = coap_new_pdu(COAP_MESSAGE_CON, COAP_REQUEST_CODE_GET, l_session);
+  CU_ASSERT_PTR_NOT_NULL(pdu);
+  if (!pdu)
+    goto done;
+  coap_add_token(pdu, 1, &token);
+  con_mid = coap_send(l_session, pdu);
+  CU_ASSERT(con_mid != COAP_INVALID_MID);
+
+  token = 3;
+  pdu = coap_new_pdu(COAP_MESSAGE_CON, COAP_REQUEST_CODE_GET, l_session);
+  CU_ASSERT_PTR_NOT_NULL(pdu);
+  if (!pdu)
+    goto done;
+  coap_add_token(pdu, 1, &token);
+  delayed_mid = coap_send(l_session, pdu);
+  CU_ASSERT(delayed_mid != COAP_INVALID_MID);
+  CU_ASSERT(l_session->con_active == 1);
+  CU_ASSERT(l_session->delayqueue && l_session->delayqueue->id == delayed_mid);
+
+  coap_lock_lock(goto done);
+  /* RST for the NON: the second CON stays delayed */
+  rst[2] = (uint8_t)(non_mid >> 8);
+  rst[3] = (uint8_t)non_mid;
+  coap_handle_dgram(l_ctx, l_session, rst, sizeof(rst));
+  CU_ASSERT(l_session->con_active == 1);
+  CU_ASSERT(l_session->delayqueue && l_session->delayqueue->id == delayed_mid);
+  CU_ASSERT(l_ctx->sendqueue && l_ctx->sendqueue->id == con_mid);
+
+  /* RST for the first CON: the second CON is sent */
+  rst[2] = (uint8_t)(con_mid >> 8);
+  rst[3] = (uint8_t)con_mid;
+  coap_handle_dgram(l_ctx, l_session, rst, sizeof(rst));
+  coap_lock_unlock();
+  CU_ASSERT(l_session->con_active == 1);
+  CU_ASSERT_PTR_NULL(l_session->delayqueue);
+  CU_ASSERT(l_ctx->sendqueue && l_ctx->sendqueue->id == delayed_mid);
+
+done:
+  coap_free_context(l_ctx);
+}
+
 static unsigned int keepalive_failures;
 
 static int
@@ -2132,6 +2213,7 @@ t_init_session_tests(void) {
   SESSION_TEST(suite, t_session_idle_timeout_wrap);
   SESSION_TEST(suite, t_session_keepalive_wrap);
   SESSION_TEST(suite, t_session_partial_wrap);
+  SESSION_TEST(suite, t_session_rst_nstart);
 #endif /* COAP_SERVER_SUPPORT */
   SESSION_TEST(suite, t_session6);
   SESSION_TEST(suite, t_session_non_response_same_mid);
