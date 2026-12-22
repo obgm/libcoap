@@ -2973,7 +2973,7 @@ static struct {
 
 static ssize_t
 iot_oscore_echo_capture_write(coap_session_t *session,
-                               const uint8_t *data, size_t datalen) {
+                              const uint8_t *data, size_t datalen) {
   t_echo_duplicate.client_writes++;
   if (t_echo_duplicate.client_writes == 1) {
     if (datalen > sizeof(t_echo_duplicate.original)) {
