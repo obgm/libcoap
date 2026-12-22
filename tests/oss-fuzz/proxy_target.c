@@ -127,7 +127,7 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 
   coap_proxy_server_list_t server_list;
   memset(&server_list, 0, sizeof(server_list));
-  server_list.type = selected_type;
+  server_list.type = selected_type | COAP_PROXY_BIT_DYN_NO_DNS;
   /* Match on the base type only (COAP_PROXY_NEW_MASK), so the STRIP/MCAST/
    * DYN_DEFINED option bits don't defeat the comparison — both FWD_STATIC and
    * REV (with or without those bits) need a pre-populated upstream entry. */

@@ -69,6 +69,7 @@ struct coap_proxy_entry_t {
                                        is ignored if there are any active
                                        upstream Observe requests */
   coap_tick_t last_used;      /**< Last time entry was used */
+  coap_proxy_t proxy_type;    /**< Upstream proxy type as derived from server-list */
 };
 
 typedef enum {
