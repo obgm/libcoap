@@ -1500,6 +1500,56 @@ t_cache_expire_wrap(void) {
 }
 #endif /* COAP_SERVER_SUPPORT */
 
+static unsigned int t_writes;
+static uint8_t t_written_code;
+
+static ssize_t
+t_count_writes(coap_session_t *s COAP_UNUSED, const uint8_t *data, size_t len) {
+  t_writes++;
+  t_written_code = len > 1 ? data[1] : 0;
+  return (ssize_t)len;
+}
+
+/* A request with a truncated option gets a 4.02, but not if it is multicast. */
+static void
+t_session_malformed_request(void) {
+  uint8_t req[] = { 0x41, COAP_REQUEST_CODE_GET, 0x12, 0x34, 0xab,
+                    0xbb, 'w', 'e', 'l', 'l'
+                  };
+  int non;
+  int mcast;
+
+  for (non = 0; non < 2; non++) {
+    req[0] = non ? 0x51 : 0x41;
+    for (mcast = 0; mcast < 2; mcast++) {
+      coap_session_t s;
+
+      memset(&s, 0, sizeof(s));
+      s.context = ctx;
+      s.proto = COAP_PROTO_UDP;
+      s.state = COAP_SESSION_STATE_ESTABLISHED;
+      s.mtu = COAP_DEFAULT_MTU;
+      s.sock.lfunc[COAP_LAYER_SESSION].l_write = t_count_writes;
+      coap_address_init(&s.addr_info.local);
+      s.addr_info.local.size = sizeof(struct sockaddr_in6);
+      s.addr_info.local.addr.sin6.sin6_family = AF_INET6;
+      s.addr_info.local.addr.sin6.sin6_addr = in6addr_loopback;
+      if (mcast) {
+        s.addr_info.local.addr.sin6.sin6_addr.s6_addr[0] = 0xff;
+        s.addr_info.local.addr.sin6.sin6_addr.s6_addr[1] = 0x02;
+      }
+      t_writes = 0;
+      t_written_code = 0;
+
+      coap_lock_lock(CU_FAIL_FATAL("cannot lock libcoap"));
+      coap_handle_dgram(ctx, &s, req, sizeof(req));
+      coap_lock_unlock();
+      CU_ASSERT_EQUAL(t_writes, mcast ? 0 : 1);
+      CU_ASSERT_EQUAL(t_written_code, mcast ? 0 : COAP_RESPONSE_CODE(402));
+    }
+  }
+}
+
 static void
 t_session_max_transmit_time(void) {
   const coap_fixed_point_t large_ack_timeout = { 360, 0 };
@@ -1876,6 +1926,7 @@ t_init_session_tests(void) {
   SESSION_TEST(suite, t_session3);
   SESSION_TEST(suite, t_session4);
   SESSION_TEST(suite, t_session5);
+  SESSION_TEST(suite, t_session_malformed_request);
   SESSION_TEST(suite, t_session_max_transmit_time);
   SESSION_TEST(suite, t_io_next_timeout_wrap);
   SESSION_TEST(suite, t_session_ping_rst_wrap);

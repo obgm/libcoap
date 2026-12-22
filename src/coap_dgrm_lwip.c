@@ -222,7 +222,8 @@ coap_udp_recvs(void *arg, struct udp_pcb *upcb, struct pbuf *p,
     if (!coap_pdu_parse2(ep->proto, p->payload, p->len, pdu, &error_opts)) {
       coap_handle_event_lkd(ep->context, COAP_EVENT_BAD_PACKET, session);
       coap_log_warn("discard malformed PDU\n");
-      if (error_opts.mask && COAP_PDU_IS_REQUEST(pdu)) {
+      if (error_opts.mask && COAP_PDU_IS_REQUEST(pdu) &&
+          !coap_is_mcast(&session->addr_info.local)) {
         coap_pdu_t *response =
             coap_new_error_response(pdu,
                                     COAP_RESPONSE_CODE(402), &error_opts);

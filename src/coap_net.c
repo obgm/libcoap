@@ -3358,7 +3358,8 @@ coap_handle_dgram(coap_context_t *ctx, coap_session_t *session,
   if (!coap_pdu_parse2(session->proto, msg, msg_len, pdu, &error_opts)) {
     coap_handle_event_lkd(session->context, COAP_EVENT_BAD_PACKET, session);
     coap_log_warn("discard malformed PDU\n");
-    if (error_opts.mask && COAP_PDU_IS_REQUEST(pdu)) {
+    if (error_opts.mask && COAP_PDU_IS_REQUEST(pdu) &&
+        !coap_is_mcast(&session->addr_info.local)) {
       coap_pdu_t *response =
           coap_new_error_response(pdu,
                                   COAP_RESPONSE_CODE(402), &error_opts);
