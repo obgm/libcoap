@@ -6041,6 +6041,17 @@ coap_register_option_lkd(coap_context_t *ctx, coap_option_num_t type) {
   coap_option_filter_set(&ctx->known_options, type);
 }
 
+#if COAP_SERVER_SUPPORT
+void
+coap_mcast_per_resource(coap_context_t *context) {
+  context->mcast_per_resource = 1;
+}
+#else /* ! COAP_SERVER_SUPPORT */
+void
+coap_mcast_per_resource(coap_context_t *context COAP_UNUSED) {
+}
+#endif /* ! COAP_SERVER_SUPPORT */
+
 #if ! defined WITH_CONTIKI && ! defined WITH_LWIP && ! defined RIOT_VERSION && !defined(__ZEPHYR__)
 #if COAP_SERVER_SUPPORT
 COAP_API int
@@ -6328,11 +6339,6 @@ coap_endpoint_join_mcast_group_intf(coap_endpoint_t *endpoint,
   return ret;
 }
 
-void
-coap_mcast_per_resource(coap_context_t *context) {
-  context->mcast_per_resource = 1;
-}
-
 #endif /* ! COAP_SERVER_SUPPORT */
 
 #if COAP_CLIENT_SUPPORT
@@ -6387,9 +6393,5 @@ int
 coap_mcast_set_hops(coap_session_t *session COAP_UNUSED,
                     size_t hops COAP_UNUSED) {
   return 0;
-}
-
-void
-coap_mcast_per_resource(coap_context_t *context COAP_UNUSED) {
 }
 #endif /* defined WITH_CONTIKI || defined WITH_LWIP || defined RIOT_VERSION || defined(__ZEPHYR__) */
