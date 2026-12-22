@@ -5086,7 +5086,7 @@ coap_dispatch_pdu(coap_context_t *context, coap_session_t *session,
     is_local_mcast = 1;
     if (COAP_PROTO_RELIABLE(session->proto) || pdu->type != COAP_MESSAGE_NON) {
       coap_log_info("Invalid multicast packet received RFC7252 8.1\n");
-      return;
+      goto cleanup;
     }
   }
 

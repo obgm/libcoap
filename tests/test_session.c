@@ -1450,6 +1450,32 @@ t_session_ping_rst_wrap(void) {
   coap_delete_pdu(ping);
 }
 
+/* A Confirmable multicast request is dropped, and must not be leaked. */
+static void
+t_session_mcast_con_dropped(void) {
+  coap_pdu_t *req = coap_pdu_init(COAP_MESSAGE_CON, COAP_REQUEST_CODE_GET,
+                                  0x1234, 0);
+  coap_session_t s;
+
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(req);
+  memset(&s, 0, sizeof(s));
+  s.context = ctx;
+  s.proto = COAP_PROTO_UDP;
+  s.state = COAP_SESSION_STATE_ESTABLISHED;
+  coap_address_init(&s.addr_info.local);
+  s.addr_info.local.size = sizeof(struct sockaddr_in6);
+  s.addr_info.local.addr.sin6.sin6_family = AF_INET6;
+  s.addr_info.local.addr.sin6.sin6_addr.s6_addr[0] = 0xff;
+  s.addr_info.local.addr.sin6.sin6_addr.s6_addr[1] = 0x02;
+  s.addr_info.local.addr.sin6.sin6_addr.s6_addr[15] = 0xfd;
+
+  coap_lock_lock(CU_FAIL_FATAL("cannot lock libcoap"));
+  coap_dispatch(ctx, &s, req);
+  coap_lock_unlock();
+  CU_ASSERT_EQUAL(req->ref, 0);
+  coap_delete_pdu(req);
+}
+
 #if COAP_SERVER_SUPPORT
 static void
 t_cache_expire_wrap(void) {
@@ -1879,6 +1905,7 @@ t_init_session_tests(void) {
   SESSION_TEST(suite, t_session_max_transmit_time);
   SESSION_TEST(suite, t_io_next_timeout_wrap);
   SESSION_TEST(suite, t_session_ping_rst_wrap);
+  SESSION_TEST(suite, t_session_mcast_con_dropped);
 #if COAP_SERVER_SUPPORT
   SESSION_TEST(suite, t_session_unlimited_server_sessions);
   SESSION_TEST(suite, t_cache_expire_wrap);
