@@ -980,11 +980,13 @@ build_and_send_error_pdu(coap_session_t *session,
     if (!osc_pdu)
       goto fail_resp;
     session->oscore_encryption = 0;
-    coap_send_internal(session, osc_pdu, NULL);
+    /* Pass the request so an Echo challenge is cached in last_resp_pdu and
+       a retransmission gets the same challenge back, not a new one. */
+    coap_send_internal(session, osc_pdu, echo_data ? rcvd : NULL);
     coap_delete_pdu_lkd(err_pdu);
     err_pdu = NULL;
   } else {
-    coap_send_internal(session, err_pdu, NULL);
+    coap_send_internal(session, err_pdu, echo_data ? rcvd : NULL);
     err_pdu = NULL;
   }
 fail_resp:
