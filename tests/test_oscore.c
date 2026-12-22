@@ -3191,6 +3191,194 @@ fail:
   coap_free_context(s_ctx);
 }
 
+static struct {
+  coap_layer_write_t client_write;
+  uint8_t original[COAP_DEFAULT_MTU];
+  size_t original_len;
+  uint8_t echo_request[COAP_DEFAULT_MTU];
+  size_t echo_request_len;
+  unsigned int client_writes;
+  unsigned int duplicate_responses;
+} t_echo_duplicate;
+
+static ssize_t
+iot_oscore_echo_capture_write(coap_session_t *session,
+                               const uint8_t *data, size_t datalen) {
+  t_echo_duplicate.client_writes++;
+  if (t_echo_duplicate.client_writes == 1) {
+    if (datalen > sizeof(t_echo_duplicate.original)) {
+      return -1;
+    }
+    memcpy(t_echo_duplicate.original, data, datalen);
+    t_echo_duplicate.original_len = datalen;
+    return t_echo_duplicate.client_write(session, data, datalen);
+  }
+  if (t_echo_duplicate.client_writes == 2) {
+    if (datalen > sizeof(t_echo_duplicate.echo_request)) {
+      return -1;
+    }
+    memcpy(t_echo_duplicate.echo_request, data, datalen);
+    t_echo_duplicate.echo_request_len = datalen;
+    return (ssize_t)datalen;
+  }
+  return -1;
+}
+
+static ssize_t
+iot_oscore_echo_discard_duplicate(coap_session_t *session COAP_UNUSED,
+                                  const uint8_t *data COAP_UNUSED,
+                                  size_t datalen) {
+  t_echo_duplicate.duplicate_responses++;
+  return (ssize_t)datalen;
+}
+
+static void
+iot_oscore_echo_duplicate_request(void) {
+  static const char client_conf_data[] =
+      "master_secret,hex,\"0102030405060708090a0b0c0d0e0f10\"\n"
+      "master_salt,hex,\"9e7ca92223786340\"\n"
+      "sender_id,hex,\"\"\n"
+      "recipient_id,hex,\"01\"\n";
+  static const char server_conf_data[] =
+      "master_secret,hex,\"0102030405060708090a0b0c0d0e0f10\"\n"
+      "master_salt,hex,\"9e7ca92223786340\"\n"
+      "sender_id,hex,\"01\"\n"
+      "recipient_id,hex,\"\"\n"
+      "rfc8613_b_1_2,bool,true\n";
+  const coap_str_const_t client_conf = { sizeof(client_conf_data) - 1,
+                                         (const uint8_t *)client_conf_data
+                                       };
+  const coap_str_const_t server_conf = { sizeof(server_conf_data) - 1,
+                                         (const uint8_t *)server_conf_data
+                                       };
+  coap_context_t *server_ctx = NULL;
+  coap_context_t *client_ctx = NULL;
+  coap_oscore_conf_t *oscore_conf;
+  coap_endpoint_t *endpoint;
+  coap_resource_t *resource;
+  coap_session_t *client = NULL;
+  coap_session_t *server = NULL;
+  coap_layer_write_t server_write = NULL;
+  oscore_recipient_ctx_t *recipient;
+  coap_address_t address;
+  coap_pdu_t *request;
+  coap_mid_t mid;
+  uint8_t token = 1;
+  uint8_t echo_value[8];
+  int count;
+
+  memset(&t_echo_duplicate, 0, sizeof(t_echo_duplicate));
+  coap_address_init(&address);
+  address.size = sizeof(struct sockaddr_in6);
+  address.addr.sin6.sin6_family = AF_INET6;
+  address.addr.sin6.sin6_addr = in6addr_loopback;
+  address.addr.sin6.sin6_port = htons(20023);
+
+  server_ctx = coap_new_context(NULL);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(server_ctx);
+  endpoint = coap_new_endpoint(server_ctx, &address, COAP_PROTO_UDP);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(endpoint);
+  oscore_conf = coap_new_oscore_conf(server_conf, NULL, NULL, 0);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(oscore_conf);
+  if (!coap_context_oscore_server(server_ctx, oscore_conf)) {
+    CU_FAIL("cannot configure server OSCORE context");
+    goto fail;
+  }
+  recipient = server_ctx->p_osc_ctx->recipient_chain;
+  FailIf_CU_ASSERT_PTR_NOT_NULL(recipient);
+  resource = coap_resource_init(coap_make_str_const("x"), 0);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(resource);
+  coap_register_handler(resource, COAP_REQUEST_GET, t_echo_get);
+  coap_add_resource(server_ctx, resource);
+
+  client_ctx = coap_new_context(NULL);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(client_ctx);
+  coap_register_response_handler(client_ctx, t_echo_response);
+  oscore_conf = coap_new_oscore_conf(client_conf, NULL, NULL, 0);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(oscore_conf);
+  client = coap_new_client_session_oscore(client_ctx, NULL, &address,
+                                          COAP_PROTO_UDP, oscore_conf);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(client);
+  t_echo_duplicate.client_write =
+      client->sock.lfunc[COAP_LAYER_SESSION].l_write;
+  CU_ASSERT(t_echo_duplicate.client_write != NULL);
+  if (!t_echo_duplicate.client_write) {
+    goto fail;
+  }
+  client->sock.lfunc[COAP_LAYER_SESSION].l_write =
+      iot_oscore_echo_capture_write;
+
+  t_echo_content = 0;
+  request = coap_new_pdu(COAP_MESSAGE_CON, COAP_REQUEST_CODE_GET, client);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(request);
+  coap_add_token(request, 1, &token);
+  coap_add_option(request, COAP_OPTION_URI_PATH, 1, (const uint8_t *)"x");
+  mid = coap_send(client, request);
+  CU_ASSERT(mid != COAP_INVALID_MID);
+  if (mid == COAP_INVALID_MID) {
+    goto fail;
+  }
+
+  for (count = 0; count < 50 && !t_echo_duplicate.echo_request_len; count++) {
+    coap_io_process(server_ctx, 10);
+    coap_io_process(client_ctx, 10);
+  }
+  CU_ASSERT(t_echo_duplicate.original_len > 0);
+  CU_ASSERT(t_echo_duplicate.echo_request_len > 0);
+  if (!t_echo_duplicate.original_len || !t_echo_duplicate.echo_request_len) {
+    goto fail;
+  }
+  server = endpoint->sessions;
+  FailIf_CU_ASSERT_PTR_NOT_NULL(server);
+  CU_ASSERT_PTR_NOT_NULL(server->last_resp_pdu);
+  if (server->last_resp_pdu) {
+    CU_ASSERT(server->last_resp_pdu->mid == mid);
+  }
+  memcpy(echo_value, recipient->echo_value, sizeof(echo_value));
+
+  client->sock.lfunc[COAP_LAYER_SESSION].l_write =
+      t_echo_duplicate.client_write;
+  server_write = server->sock.lfunc[COAP_LAYER_SESSION].l_write;
+  CU_ASSERT(server_write != NULL);
+  if (!server_write) {
+    goto fail;
+  }
+  server->sock.lfunc[COAP_LAYER_SESSION].l_write =
+      iot_oscore_echo_discard_duplicate;
+  CU_ASSERT(t_echo_duplicate.client_write(client, t_echo_duplicate.original,
+                                          t_echo_duplicate.original_len) ==
+            (ssize_t)t_echo_duplicate.original_len);
+  for (count = 0; count < 50 && !t_echo_duplicate.duplicate_responses;
+       count++) {
+    coap_io_process(server_ctx, 10);
+  }
+  CU_ASSERT(t_echo_duplicate.duplicate_responses == 1);
+  CU_ASSERT(memcmp(echo_value, recipient->echo_value, sizeof(echo_value)) == 0);
+  server->sock.lfunc[COAP_LAYER_SESSION].l_write = server_write;
+  server_write = NULL;
+
+  CU_ASSERT(t_echo_duplicate.client_write(client, t_echo_duplicate.echo_request,
+                                          t_echo_duplicate.echo_request_len) ==
+            (ssize_t)t_echo_duplicate.echo_request_len);
+  for (count = 0; count < 50 && !t_echo_content; count++) {
+    coap_io_process(server_ctx, 10);
+    coap_io_process(client_ctx, 10);
+  }
+  CU_ASSERT(t_echo_content == 1);
+
+fail:
+  if (server && server_write) {
+    server->sock.lfunc[COAP_LAYER_SESSION].l_write = server_write;
+  }
+  if (client && t_echo_duplicate.client_write) {
+    client->sock.lfunc[COAP_LAYER_SESSION].l_write =
+        t_echo_duplicate.client_write;
+  }
+  coap_free_context(client_ctx);
+  coap_free_context(server_ctx);
+  return;
+}
+
 /*
  * A request queued behind the first OSCORE request must honor
  * coap_context_set_first_timeout(), not a hardcoded 5 secs.
@@ -3358,6 +3546,7 @@ t_init_oscore_tests(void) {
 #if COAP_CLIENT_SUPPORT
     OSCORE_TEST(t_oscore_decrypt_fail_nstart);
     OSCORE_TEST(t_oscore_echo_nstart);
+    OSCORE_TEST(iot_oscore_echo_duplicate_request);
     OSCORE_TEST(t_oscore_first_wait);
 #endif /* COAP_CLIENT_SUPPORT */
   }
