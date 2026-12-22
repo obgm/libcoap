@@ -17,6 +17,11 @@
 
 #if COAP_PROXY_SUPPORT
 #include <stdio.h>
+
+#ifdef HAVE_NETDB_H
+#include <netdb.h>
+#endif
+
 #ifndef INET6_ADDRSTRLEN
 #define INET6_ADDRSTRLEN 46
 #endif
@@ -551,6 +556,7 @@ coap_proxy_get_session(coap_session_t *session, const coap_pdu_t *request,
     return NULL;
   }
 
+  proxy_entry->proxy_type = proxy_type;
   *proxy_entry_created = 1;
   return proxy_entry;
 }
@@ -642,7 +648,12 @@ coap_proxy_get_ongoing_session(coap_session_t *session,
                                               server_use.uri.port,
                                               server_use.uri.port,
                                               server_use.uri.port,
+#if defined(WITH_CONTIKI)
                                               0,
+#else /* ! WITH_CONTIKI */
+                                              proxy_entry->proxy_type & COAP_PROXY_BIT_DYN_NO_DNS ?
+                                              AI_NUMERICHOST : 0,
+#endif /* ! WITH_CONTIKI */
                                               1 << server_use.uri.scheme,
                                               COAP_RESOLVE_TYPE_REMOTE);
 

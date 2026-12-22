@@ -86,6 +86,12 @@ typedef enum {
    * using coap_proxy_fwd_add_client_session().
    * [ Ignored if not COAP_PROXY_FWD_DYNAMIC ]
    */
+  COAP_PROXY_BIT_DYN_NO_DNS = (1 << 9),
+  /**<
+   * If COAP_PROXY_BIT_DYN_NO_DNS set, then upstream servers can only be defined
+   * by IP address (numerical network address) - DNS resolution is disabled.
+   * [ Ignored if not COAP_PROXY_FWD_DYNAMIC ]
+   */
 } coap_proxy_t;
 
 #define COAP_PROXY_OLD_MASK 0x07 /**< Space used in coap_proxy_t for old types */
