@@ -4799,7 +4799,10 @@ handle_response(coap_context_t *context, coap_session_t *session,
           coap_send_rst_lkd(session, rcvd);
         return;
       }
-    } else if (rcvd->type == COAP_MESSAGE_ACK || rcvd->type == COAP_MESSAGE_NON) {
+    } else if (rcvd->type == COAP_MESSAGE_ACK ||
+               (rcvd->type == COAP_MESSAGE_NON &&
+                !(session->sock.flags & COAP_SOCKET_MULTICAST))) {
+      /* Different servers can use the same mid when responding to multicast */
       if (rcvd->mid == session->last_resp_mid) {
         /* Duplicate response */
         return;
