@@ -200,6 +200,51 @@ t_session_repeated_critical_options(void) {
   coap_delete_pdu(request);
 }
 
+static unsigned int t_error_responses;
+
+static ssize_t
+t_count_bad_option(coap_session_t *s COAP_UNUSED, const uint8_t *data, size_t len) {
+  if (len > 1 && data[1] == COAP_RESPONSE_CODE(402))
+    t_error_responses++;
+  return (ssize_t)len;
+}
+
+static void
+t_session_unknown_critical_option(void) {
+  /* A NON request with option 101 is only answered if it is unicast. */
+  const uint8_t data[] = { 0x51, 0x01, 0x12, 0x34, 0xab, 0xd1, 0x58, 0x00 };
+  int mcast;
+
+  for (mcast = 0; mcast < 2; mcast++) {
+    coap_pdu_t *request = coap_pdu_init(0, 0, 0, sizeof(data));
+    coap_session_t s;
+
+    ReturnIf_CU_ASSERT_PTR_NOT_NULL(request);
+    CU_ASSERT(coap_pdu_parse(COAP_PROTO_UDP, data, sizeof(data), request));
+    memset(&s, 0, sizeof(s));
+    s.context = ctx;
+    s.proto = COAP_PROTO_UDP;
+    s.state = COAP_SESSION_STATE_ESTABLISHED;
+    s.mtu = COAP_DEFAULT_MTU;
+    s.sock.lfunc[COAP_LAYER_SESSION].l_write = t_count_bad_option;
+    coap_address_init(&s.addr_info.local);
+    s.addr_info.local.size = sizeof(struct sockaddr_in6);
+    s.addr_info.local.addr.sin6.sin6_family = AF_INET6;
+    s.addr_info.local.addr.sin6.sin6_addr = in6addr_loopback;
+    if (mcast) {
+      s.addr_info.local.addr.sin6.sin6_addr.s6_addr[0] = 0xff;
+      s.addr_info.local.addr.sin6.sin6_addr.s6_addr[1] = 0x02;
+    }
+    t_error_responses = 0;
+
+    coap_lock_lock(CU_FAIL_FATAL("cannot lock libcoap"));
+    coap_dispatch(ctx, &s, request);
+    coap_lock_unlock();
+    CU_ASSERT_EQUAL(t_error_responses, mcast ? 0 : 1);
+    coap_delete_pdu(request);
+  }
+}
+
 static coap_session_t *
 t_setup_session(coap_context_t *l_ctx, coap_proto_t proto, uint16_t port) {
   coap_address_t addr;
@@ -2064,6 +2109,7 @@ t_init_session_tests(void) {
 #endif
   SESSION_TEST(suite, t_session_repeated_elective_options);
   SESSION_TEST(suite, t_session_repeated_critical_options);
+  SESSION_TEST(suite, t_session_unknown_critical_option);
   SESSION_TEST(suite, t_session_setup_timeout_wrap);
   SESSION_TEST(suite, t_session_first_timeout);
   SESSION_TEST(suite, t_session_reconnect_wrap);
