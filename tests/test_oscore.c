@@ -3379,6 +3379,137 @@ fail:
   return;
 }
 
+static struct {
+  uint8_t data[COAP_DEFAULT_MTU];
+  size_t len;
+} t_echo_separate;
+
+static ssize_t
+t_echo_separate_write(coap_session_t *session COAP_UNUSED,
+                      const uint8_t *data, size_t datalen) {
+  if (!t_echo_separate.len && datalen <= sizeof(t_echo_separate.data)) {
+    memcpy(t_echo_separate.data, data, datalen);
+    t_echo_separate.len = datalen;
+  }
+  return (ssize_t)datalen;
+}
+
+static void
+t_echo_separate_get(coap_resource_t *resource COAP_UNUSED,
+                    coap_session_t *session,
+                    const coap_pdu_t *request COAP_UNUSED,
+                    const coap_string_t *query COAP_UNUSED,
+                    coap_pdu_t *response) {
+  /* Capture the protected response instead of sending it */
+  session->sock.lfunc[COAP_LAYER_SESSION].l_write = t_echo_separate_write;
+  coap_pdu_set_code(response, COAP_RESPONSE_CODE_CONTENT);
+}
+
+/*
+ * After the client re-sends a request for an Echo (RFC8613 B.1.2), a
+ * separate CON response to the re-sent request must take it off the
+ * sendqueue and free its NSTART slot. The server's protected ACK is turned
+ * into a separate CON response with another Message ID by rewriting the
+ * outer Type and Message ID, which OSCORE does not protect.
+ */
+static void
+t_oscore_echo_separate_response(void) {
+  static const char c_conf_data[] =
+      "master_secret,hex,\"0102030405060708090a0b0c0d0e0f10\"\n"
+      "master_salt,hex,\"9e7ca92223786340\"\n"
+      "sender_id,hex,\"\"\n"
+      "recipient_id,hex,\"01\"\n";
+  static const char s_conf_data[] =
+      "master_secret,hex,\"0102030405060708090a0b0c0d0e0f10\"\n"
+      "master_salt,hex,\"9e7ca92223786340\"\n"
+      "sender_id,hex,\"01\"\n"
+      "recipient_id,hex,\"\"\n";
+  const coap_str_const_t c_conf = { sizeof(c_conf_data) - 1,
+                                    (const uint8_t *)c_conf_data
+                                  };
+  const coap_str_const_t s_conf = { sizeof(s_conf_data) - 1,
+                                    (const uint8_t *)s_conf_data
+                                  };
+  coap_context_t *s_ctx = NULL;
+  coap_context_t *c_ctx = NULL;
+  coap_oscore_conf_t *oscore_conf;
+  coap_endpoint_t *endpoint;
+  coap_resource_t *resource;
+  coap_session_t *c_session;
+  coap_address_t saddr;
+  coap_pdu_t *pdu;
+  coap_mid_t mid;
+  uint8_t token = 0x5d;
+  int i;
+
+  memset(&t_echo_separate, 0, sizeof(t_echo_separate));
+  coap_address_init(&saddr);
+  saddr.size = sizeof(struct sockaddr_in6);
+  saddr.addr.sin6.sin6_family = AF_INET6;
+  saddr.addr.sin6.sin6_addr = in6addr_loopback;
+  saddr.addr.sin6.sin6_port = htons(20027);
+
+  s_ctx = coap_new_context(NULL);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(s_ctx);
+  endpoint = coap_new_endpoint(s_ctx, &saddr, COAP_PROTO_UDP);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(endpoint);
+  oscore_conf = coap_new_oscore_conf(s_conf, NULL, NULL, 0);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(oscore_conf);
+  CU_ASSERT(coap_context_oscore_server(s_ctx, oscore_conf));
+  resource = coap_resource_init(coap_make_str_const("x"), 0);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(resource);
+  coap_register_handler(resource, COAP_REQUEST_GET, t_echo_separate_get);
+  coap_add_resource(s_ctx, resource);
+
+  c_ctx = coap_new_context(NULL);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(c_ctx);
+  coap_register_response_handler(c_ctx, t_echo_response);
+  oscore_conf = coap_new_oscore_conf(c_conf, NULL, NULL, 0);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(oscore_conf);
+  c_session = coap_new_client_session_oscore(c_ctx, NULL, &saddr,
+                                             COAP_PROTO_UDP, oscore_conf);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(c_session);
+
+  t_echo_content = 0;
+  pdu = coap_new_pdu(COAP_MESSAGE_CON, COAP_REQUEST_CODE_GET, c_session);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(pdu);
+  coap_add_token(pdu, 1, &token);
+  coap_add_option(pdu, COAP_OPTION_URI_PATH, 1, (const uint8_t *)"x");
+  CU_ASSERT(coap_send(c_session, pdu) != COAP_INVALID_MID);
+
+  /* The server answers 4.01 with Echo; the response to the re-send is captured */
+  for (i = 0; i < 50 && !t_echo_separate.len; i++) {
+    coap_io_process(s_ctx, 10);
+    coap_io_process(c_ctx, 10);
+  }
+  CU_ASSERT(t_echo_separate.len > 4);
+  if (t_echo_separate.len <= 4)
+    goto fail;
+  /* The re-sent request, with a new token, is the one outstanding */
+  FailIf_CU_ASSERT_PTR_NOT_NULL(c_ctx->sendqueue);
+  CU_ASSERT_PTR_NULL(c_ctx->sendqueue->next);
+  CU_ASSERT(c_session->con_active == 1);
+  CU_ASSERT(c_ctx->sendqueue->pdu->actual_token.length != 1 ||
+            c_ctx->sendqueue->pdu->actual_token.s[0] != token);
+  mid = (coap_mid_t)((c_ctx->sendqueue->id + 1) & 0xffff);
+
+  t_echo_separate.data[0] = (uint8_t)((t_echo_separate.data[0] & 0xcf) |
+                                      (COAP_MESSAGE_CON << 4));
+  t_echo_separate.data[2] = (uint8_t)(mid >> 8);
+  t_echo_separate.data[3] = (uint8_t)mid;
+  coap_lock_lock(goto fail);
+  coap_handle_dgram(c_ctx, c_session, t_echo_separate.data, t_echo_separate.len);
+  coap_lock_unlock();
+
+  CU_ASSERT(t_echo_content == 1);
+  CU_ASSERT_PTR_NULL(c_ctx->sendqueue);
+  CU_ASSERT(c_session->con_active == 0);
+
+fail:
+  coap_free_context(c_ctx);
+  coap_free_context(s_ctx);
+}
+
 /*
  * A request queued behind the first OSCORE request must honor
  * coap_context_set_first_timeout(), not a hardcoded 5 secs.
@@ -3547,6 +3678,7 @@ t_init_oscore_tests(void) {
     OSCORE_TEST(t_oscore_decrypt_fail_nstart);
     OSCORE_TEST(t_oscore_echo_nstart);
     OSCORE_TEST(iot_oscore_echo_duplicate_request);
+    OSCORE_TEST(t_oscore_echo_separate_response);
     OSCORE_TEST(t_oscore_first_wait);
 #endif /* COAP_CLIENT_SUPPORT */
   }
