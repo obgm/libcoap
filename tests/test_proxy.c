@@ -231,6 +231,70 @@ t_proxy_pass_response(coap_session_t *s COAP_UNUSED,
   return received;
 }
 
+/* The upstream session is only timed out while a CON request is outstanding. */
+static void
+t_proxy_request_timer(void) {
+  coap_proxy_server_list_t servers = { 0 };
+  coap_context_t *proxy = coap_new_context(NULL);
+  coap_session_t *downstream;
+  coap_proxy_entry_t *entry;
+  coap_pdu_t *lost;
+  coap_pdu_t *request;
+  coap_pdu_t *ack = NULL;
+  coap_tick_t now;
+  coap_tick_t tim_rem;
+  int i;
+
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(proxy);
+  coap_register_proxy_response_handler(proxy, t_proxy_pass_response);
+  downstream = coap_new_client_session(proxy, NULL,
+                                       coap_session_get_addr_remote(session),
+                                       COAP_PROTO_UDP);
+  lost = t_proxy_request("coap://[::1]/lost");
+  request = t_proxy_request("coap://[::1]/timer");
+  if (downstream)
+    ack = coap_new_pdu(COAP_MESSAGE_ACK, 0, downstream);
+  CU_ASSERT(lost && request && ack);
+  servers.type = COAP_PROXY_FWD_DYNAMIC;
+  if (lost && request && ack) {
+    CU_ASSERT(coap_proxy_forward_request(downstream, lost, ack, NULL,
+                                         NULL, &servers));
+    coap_pdu_set_type(request, COAP_MESSAGE_CON);
+    for (i = 0; i < 2; i++) {
+      CU_ASSERT(coap_proxy_forward_request(downstream, request, ack, NULL,
+                                           NULL, &servers));
+    }
+  }
+  entry = proxy->proxy_list;
+  CU_ASSERT(entry && entry->ongoing);
+  coap_ticks(&now);
+  for (i = 0; i < 2 && entry && entry->proxy_req; i++) {
+    const coap_bin_const_t *token = entry->proxy_req->token_used;
+    coap_pdu_t *response = coap_new_pdu(COAP_MESSAGE_NON, COAP_RESPONSE_CODE_CONTENT,
+                                        entry->ongoing);
+
+    CU_ASSERT(t_proxy_timeouts_at(proxy, now, &tim_rem));
+    CU_ASSERT_PTR_NOT_NULL(response);
+    if (!response)
+      break;
+    coap_add_token(response, token->length, token->s);
+    coap_lock_lock(CU_FAIL_FATAL("cannot lock libcoap"));
+    coap_proxy_process_incoming(entry->ongoing, response, NULL, entry->proxy_req, entry);
+    coap_lock_unlock();
+    coap_delete_pdu(response);
+  }
+  if (entry && entry->ongoing) {
+    now += 2 * COAP_MAX_TRANSMIT_WAIT_TICKS(entry->ongoing);
+    CU_ASSERT(!t_proxy_timeouts_at(proxy, now, &tim_rem));
+    CU_ASSERT_EQUAL(proxy->proxy_list_count, 1);
+  }
+  coap_delete_pdu(ack);
+  coap_delete_pdu(request);
+  coap_delete_pdu(lost);
+  coap_session_release(downstream);
+  coap_free_context(proxy);
+}
+
 static void
 t_proxy_cache_expire_wrap(void) {
   coap_proxy_server_list_t servers = { 0 };
@@ -586,6 +650,7 @@ t_init_proxy_tests(void) {
   SESSION_TEST(suite, t_proxy_body_copy);
   SESSION_TEST(suite, t_proxy_forward_etag);
   SESSION_TEST(suite, t_proxy_timeout_wrap);
+  SESSION_TEST(suite, t_proxy_request_timer);
   SESSION_TEST(suite, t_proxy_cache_expire_wrap);
 #endif /* COAP_PROXY_SUPPORT */
 
