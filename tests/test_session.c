@@ -1842,6 +1842,36 @@ t_session_ws_split_frame(void) {
   coap_free_type(COAP_STRING, ws_session->ws);
   coap_free_type(COAP_SESSION, ws_session);
 }
+
+/* A Ping with no token and no options is just the two-byte header */
+static void
+t_session_ws_empty_ping(void) {
+  static const uint8_t ping[] = { 0x00, COAP_SIGNALING_CODE_PING };
+  coap_pdu_t *pong = coap_pdu_init(0, 0, 0, 0);
+  coap_session_t s;
+
+  CU_ASSERT_PTR_NOT_NULL(pong);
+  if (!pong)
+    goto done;
+  memset(&s, 0, sizeof(s));
+  s.context = ctx;
+  s.proto = COAP_PROTO_WS;
+  s.state = COAP_SESSION_STATE_ESTABLISHED;
+  s.nstart = COAP_DEFAULT_NSTART;
+  s.sock.flags = COAP_SOCKET_CONNECTED;
+  s.sock.lfunc[COAP_LAYER_SESSION].l_read = t_ws_split_read;
+  s.sock.lfunc[COAP_LAYER_SESSION].l_write = t_capture_pdu;
+  coap_session_set_app_data2(&s, pong, NULL);
+  t_ws_rd_src = ping;
+  t_ws_rd_avail = sizeof(ping);
+
+  coap_lock_lock(goto done);
+  coap_read_session(ctx, &s, 0);
+  coap_lock_unlock();
+  CU_ASSERT_EQUAL(pong->code, COAP_SIGNALING_CODE_PONG);
+done:
+  coap_delete_pdu(pong);
+}
 #endif /* COAP_WS_SUPPORT */
 
 #if COAP_SERVER_SUPPORT && COAP_WITH_OBSERVE_PERSIST && (defined(_WIN32) || defined(HAVE_UNISTD_H))
@@ -2033,6 +2063,7 @@ t_init_session_tests(void) {
 #if COAP_WS_SUPPORT
   SESSION_TEST(suite, t_session_ws_csm_limit);
   SESSION_TEST(suite, t_session_ws_split_frame);
+  SESSION_TEST(suite, t_session_ws_empty_ping);
 #endif /* COAP_WS_SUPPORT */
 
   return suite;
