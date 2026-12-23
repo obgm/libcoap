@@ -5485,6 +5485,8 @@ coap_dispatch_pdu(coap_context_t *context, coap_session_t *session,
     if (oscore_invalid ||
         coap_option_check_critical(session, pdu, &opt_filter, COAP_CRIT_UNKNOWN) == 0) {
       packet_is_bad = 1;
+      if (is_local_mcast)
+        goto cleanup;
       if (COAP_PDU_IS_REQUEST(pdu)) {
         response =
             coap_new_error_response(pdu, COAP_RESPONSE_CODE(402), &opt_filter);
