@@ -38,6 +38,16 @@
 
 #include "coap3/libcoap.h"
 
+/*
+ * The options libcoap was built with, which the structures defined by the
+ * header files below depend on. Not for libcoap itself, which has them (as
+ * adjusted by coap_internal.h) from coap_config.h, nor where there is no
+ * generated coap_defines.h.
+ */
+#if !defined(COAP_INTERNAL_H_) && !defined(WITH_LWIP) && !defined(WITH_CONTIKI) && !defined(RIOT_VERSION)
+#include "coap3/coap_defines.h"
+#endif /* ! COAP_INTERNAL_H_ && ! WITH_LWIP && ! WITH_CONTIKI && ! RIOT_VERSION */
+
 #include "coap3/coap_forward_decls.h"
 #include "coap3/coap_address.h"
 #include "coap3/coap_async.h"

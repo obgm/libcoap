@@ -24,6 +24,7 @@ coap_free_address_info,
 coap_sockaddr_un,
 coap_address_set_unix_domain,
 coap_host_is_unix_domain,
+coap_host_is_no_socket,
 coap_is_bcast,
 coap_is_mcast,
 coap_is_af_unix,
@@ -64,6 +65,8 @@ int _scheme_hint_bits_, coap_resolve_type_t _type_);*
 
 *int coap_host_is_unix_domain(const coap_str_const_t *_host_);*
 
+*int coap_host_is_no_socket(const coap_str_const_t *_host_);*
+
 *int coap_address_set_unix_domain(coap_address_t *_addr_,
 const uint8_t *_host_, size_t _host_len_);*
 
@@ -73,9 +76,10 @@ const uint8_t *_host_, size_t _host_len_);*
 
 *int coap_is_af_unix(const coap_address_t *_addr_);*
 
-*int coap_address_set_no_socket(coap_address_t *_addr_, uint32_t _id_);*
+*int coap_address_set_no_socket(coap_address_t *_addr_,
+coap_no_socket_id_t _ns_id_);*
 
-*uint32_t coap_address_get_no_socket_id(const coap_address_t *_addr_);*
+*coap_no_socket_id_t coap_address_get_no_socket_id(const coap_address_t *_addr_);*
 
 *int coap_is_af_no_socket(const coap_address_t *_addr_);*
 
@@ -240,6 +244,12 @@ is copied into _addr_'s _sun_path_ translating any %2F encoding to /.
 The *coap_host_is_unix_domain*() function checks whether _host_ is an
 an AF_UNIX file name (encoded using %2F to indicate a /).
 
+*Function: coap_host_is_no_socket()*
+
+The *coap_host_is_no_socket*() function checks whether _host_ is exactly
+"%no_sockets", for which *coap_resolve_address_info*() asks the application to
+create the link of an AF_NO_SOCKET address (see *coap_no_socket*(3)).
+
 *Function: coap_is_mcast()*
 
 The *coap_is_mcast*() function checks whether _addr_ is a multicast
@@ -259,14 +269,17 @@ The *coap_is_mcast*() function checks whether _addr_ is of the type AF_UNIX.
 The *coap_address_set_no_socket*() function initializes _addr_ as an
 address of the type AF_NO_SOCKET, an address family known only to libcoap,
 for a link whose bytes the application carries rather than a socket (see
-*coap_no_socket*(3)). _id_ is the application's identifier for the link. Two
-AF_NO_SOCKET addresses are equal if their identifiers are. They print as
-"no-socket[_id_]", with _id_ in hexadecimal.
+*coap_no_socket*(3)). _ns_id_ is an opaque pointer that identifies the link to
+the application, for example a pointer to its own link structure. libcoap does
+not dereference it, and it may be NULL. Two AF_NO_SOCKET addresses are equal if
+their pointers are. They print as "no-socket[_ns_id_]", with _ns_id_ in
+hexadecimal.
 
 *Function: coap_address_get_no_socket_id()*
 
 The *coap_address_get_no_socket_id*() function returns the application's
-identifier of the AF_NO_SOCKET address _addr_.
+opaque pointer of the AF_NO_SOCKET address _addr_, as given to
+*coap_address_set_no_socket*().
 
 *Function: coap_is_af_no_socket()*
 
@@ -289,6 +302,9 @@ used for session setup or NULL if there is a failure.
 
 *coap_host_is_unix_domain*() returns 1 if encoded unix path name or 0 if not.
 
+*coap_host_is_no_socket*() returns 1 if "%no_sockets" or 0 if not (or if
+AF_NO_SOCKET support is not compiled into libcoap).
+
 *coap_is_mcast*() returns 1 if address is multicast or 0 if not.
 
 *coap_is_bcast*() returns 1 if address is broadcast or 0 if not.
@@ -298,8 +314,8 @@ used for session setup or NULL if there is a failure.
 *coap_address_set_no_socket*() returns 1 on success or 0 on failure (no
 AF_NO_SOCKET support).
 
-*coap_address_get_no_socket_id*() returns the identifier, or 0 if _addr_ is
-not of type AF_NO_SOCKET.
+*coap_address_get_no_socket_id*() returns the opaque pointer, or NULL if _addr_
+is not of type AF_NO_SOCKET.
 
 *coap_is_af_no_socket*() returns 1 if address is of type AF_NO_SOCKET or 0 if
 not.

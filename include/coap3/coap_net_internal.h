@@ -87,10 +87,6 @@ struct coap_context_t {
 #if COAP_CLIENT_SUPPORT
   coap_session_t *sessions;       /**< client sessions */
 #endif /* COAP_CLIENT_SUPPORT */
-#if COAP_AF_NO_SOCKET_SUPPORT
-  coap_no_socket_ops_t no_socket_ops; /**< Application's AF_NO_SOCKET
-                                           handlers */
-#endif /* COAP_AF_NO_SOCKET_SUPPORT */
 
 #ifdef WITH_CONTIKI
   struct uip_udp_conn *conn;      /**< uIP connection object */
@@ -818,18 +814,15 @@ void coap_io_do_epoll_lkd(coap_context_t *ctx, struct epoll_event *events,
  *
  * Note: This function must be called in the locked state.
  *
- * @param context The CoAP context.
- * @param local   The local AF_NO_SOCKET address, or NULL for a client
- *                session.
- * @param remote  The peer's AF_NO_SOCKET address.
- * @param data    The received bytes.
- * @param datalen The number of bytes in @p data.
+ * @param context   The CoAP context.
+ * @param addr_info The addresses of the link, as for coap_no_socket_received().
+ * @param data      The received bytes.
+ * @param datalen   The number of bytes in @p data.
  *
  * @return @c 1 if the bytes were taken, else @c 0.
  */
 int coap_no_socket_received_lkd(coap_context_t *context,
-                                const coap_address_t *local,
-                                const coap_address_t *remote,
+                                coap_addr_tuple_t *addr_info,
                                 const uint8_t *data, size_t datalen);
 
 /**
@@ -838,14 +831,11 @@ int coap_no_socket_received_lkd(coap_context_t *context,
  *
  * Note: This function must be called in the locked state.
  *
- * @param context The CoAP context.
- * @param local   The local AF_NO_SOCKET address, or NULL for a client
- *                session.
- * @param remote  The peer's AF_NO_SOCKET address.
+ * @param context   The CoAP context.
+ * @param addr_info The addresses of the link, as for coap_no_socket_received().
  */
 void coap_no_socket_writable_lkd(coap_context_t *context,
-                                 const coap_address_t *local,
-                                 const coap_address_t *remote);
+                                 coap_addr_tuple_t *addr_info);
 
 /**
  * Tells libcoap that an AF_NO_SOCKET link has gone. See
@@ -853,14 +843,11 @@ void coap_no_socket_writable_lkd(coap_context_t *context,
  *
  * Note: This function must be called in the locked state.
  *
- * @param context The CoAP context.
- * @param local   The local AF_NO_SOCKET address, or NULL for a client
- *                session.
- * @param remote  The peer's AF_NO_SOCKET address.
+ * @param context   The CoAP context.
+ * @param addr_info The addresses of the link, as for coap_no_socket_received().
  */
 void coap_no_socket_closed_lkd(coap_context_t *context,
-                               const coap_address_t *local,
-                               const coap_address_t *remote);
+                               coap_addr_tuple_t *addr_info);
 
 /**
  * Check to see if there is any i/o pending for the @p context.
@@ -1197,6 +1184,11 @@ void coap_reset_doing_first(coap_session_t *session);
 
 extern volatile int coap_started;
 extern uint8_t coap_unique_id[8];
+
+#if COAP_AF_NO_SOCKET_SUPPORT
+extern coap_no_socket_ops_t coap_no_socket_ops; /**< Application's AF_NO_SOCKET
+                                                     handlers */
+#endif /* COAP_AF_NO_SOCKET_SUPPORT */
 
 #ifdef __cplusplus
 }

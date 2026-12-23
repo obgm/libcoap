@@ -965,73 +965,108 @@ void *coap_context_get_app_data(const coap_context_t *context);
 COAP_API int coap_io_process(coap_context_t *ctx, uint32_t timeout_ms);
 
 /**
+ * Creates the application's link for coap_resolve_address_info() called with
+ * the host %no_sockets. The link is not opened until the establish handler is
+ * called, as the address may never be used.
+ *
+ * @param scheme The scheme the link is for, which says whether it is to carry
+ *               datagrams (UDP, DTLS) or a stream (TCP, TLS, WS, WSS).
+ * @param type   COAP_RESOLVE_TYPE_LOCAL for an address to listen on, or
+ *               COAP_RESOLVE_TYPE_REMOTE for one to connect to.
+ *
+ * @return The application's pointer for the link, or @c NULL on failure.
+ */
+typedef coap_no_socket_id_t (*coap_no_socket_create_t)(coap_uri_scheme_t scheme,
+                                                       coap_resolve_type_t type);
+
+/**
+ * Opens the application's link for a client session to
+ * coap_session_get_addr_remote(@p session), where libcoap would connect a
+ * socket: in coap_new_client_session*() and when a session is reconnected.
+ *
+ * @param session The client session.
+ * @param ns_id   The application's pointer for the link, as set in the
+ *                remote address by coap_address_set_no_socket().
+ *
+ * @return @c 1 if the link is open, @c 0 if it is being opened (for a
+ *         reliable protocol; the application then calls
+ *         coap_no_socket_writable() once it is open), or @c -1 if it cannot
+ *         be opened.
+ */
+typedef int (*coap_no_socket_establish_t)(coap_session_t *session,
+                                          coap_no_socket_id_t ns_id);
+
+/**
+ * Writes @p data to coap_session_get_addr_remote(@p session).
+ *
+ * For a datagram protocol (UDP, DTLS), @p data is one datagram, written
+ * whole or not at all.
+ *
+ * For a reliable protocol (TCP, TLS, WS, WSS), @p data is part of a byte
+ * stream, and fewer than @p datalen bytes may be written. If fewer are,
+ * libcoap writes the rest once the application calls
+ * coap_no_socket_writable().
+ *
+ * @param session The session.
+ * @param ns_id   The application's pointer for the link, as set in the
+ *                remote address by coap_address_set_no_socket().
+ * @param data    The bytes to write.
+ * @param datalen The number of bytes in @p data.
+ *
+ * @return The number of bytes written, @c 0 if none can be written now, or
+ *         @c -1 if the link has failed.
+ */
+typedef ssize_t (*coap_no_socket_write_t)(coap_session_t *session,
+                                          coap_no_socket_id_t ns_id,
+                                          const uint8_t *data, size_t datalen);
+
+/**
+ * libcoap has finished with the link of @p session, whichever side closed
+ * it. Called once for each link that was opened or accepted; not called for
+ * a datagram server session, which shares its endpoint's link.
+ *
+ * @param session The session.
+ * @param ns_id   The application's pointer for the link, as set in the
+ *                remote address by coap_address_set_no_socket().
+ *
+ * @return Not used by libcoap, which has finished with the link in any case.
+ */
+typedef int (*coap_no_socket_close_t)(coap_session_t *session,
+                                      coap_no_socket_id_t ns_id);
+
+/**
  * The application's handlers for AF_NO_SOCKET sessions and endpoints: those
  * whose address is set by coap_address_set_no_socket() and whose bytes are
  * carried by the application (for example over a Bluetooth LE L2CAP channel
  * or a serial line) rather than by a socket. Set them with
- * coap_context_set_no_socket_ops().
+ * coap_set_no_socket_ops().
  *
- * Each handler is called with the libcoap lock held, and must not call
- * coap_no_socket_received(), coap_no_socket_writable() or
- * coap_no_socket_closed() for the session it is called for.
+ * Each handler is called with the libcoap lock held. The establish, write and
+ * close handlers must not call coap_no_socket_received(),
+ * coap_no_socket_writable() or coap_no_socket_closed() for the session they
+ * are called for.
  */
 typedef struct coap_no_socket_ops_t {
-  /**
-   * Opens the application's link for a client session to
-   * coap_session_get_addr_remote(@p session), where libcoap would connect a
-   * socket: in coap_new_client_session*() and when a session is reconnected.
-   * May be NULL if the application's links are always open.
-   *
-   * @param session The client session.
-   *
-   * @return @c 1 if the link is open, @c 0 if it is being opened (for a
-   *         reliable protocol; the application then calls
-   *         coap_no_socket_writable() once it is open), or @c -1 if it cannot
-   *         be opened.
-   */
-  int (*establish)(coap_session_t *session);
-  /**
-   * Writes @p data to coap_session_get_addr_remote(@p session).
-   *
-   * For a datagram protocol (UDP, DTLS), @p data is one datagram, written
-   * whole or not at all.
-   *
-   * For a reliable protocol (TCP, TLS, WS, WSS), @p data is part of a byte
-   * stream, and fewer than @p datalen bytes may be written. If fewer are,
-   * libcoap writes the rest once the application calls
-   * coap_no_socket_writable().
-   *
-   * @param session The session.
-   * @param data    The bytes to write.
-   * @param datalen The number of bytes in @p data.
-   *
-   * @return The number of bytes written, @c 0 if none can be written now, or
-   *         @c -1 if the link has failed.
-   */
-  ssize_t (*write)(coap_session_t *session, const uint8_t *data,
-                   size_t datalen);
-  /**
-   * libcoap has finished with the link of @p session, whichever side closed
-   * it. Called once for each link that was opened or accepted; not called for
-   * a datagram server session, which shares its endpoint's link. May be NULL.
-   *
-   * @param session The session.
-   */
-  void (*close)(coap_session_t *session);
+  coap_no_socket_create_t create;       /**< May be NULL if the host %no_sockets
+                                             is not used */
+  coap_no_socket_establish_t establish; /**< May be NULL if the application's
+                                             links are always open */
+  coap_no_socket_write_t write;         /**< Must be set */
+  coap_no_socket_close_t close;         /**< May be NULL */
 } coap_no_socket_ops_t;
 
 /**
- * Sets the application's handlers for the AF_NO_SOCKET sessions and endpoints
- * of @p context. Must be called before any of them is created.
+ * Sets the application's handlers for all AF_NO_SOCKET sessions and endpoints,
+ * whatever their context. Must be called after coap_startup(), and before
+ * any of them is created or %no_sockets is resolved. The handlers stay set
+ * until this is called again.
  *
- * @param context The CoAP context.
  * @param ops     The handlers (copied). @p ops->write must be set.
  *
  * @return @c 1 on success, @c 0 on failure (including when AF_NO_SOCKET is
  *         not supported).
  */
-COAP_API int coap_context_set_no_socket_ops(coap_context_t *context,
-                                            const coap_no_socket_ops_t *ops);
+COAP_API int coap_set_no_socket_ops(const coap_no_socket_ops_t *ops);
 
 /**
  * Passes what the application received on one of its links to libcoap, as a
@@ -1039,56 +1074,55 @@ COAP_API int coap_context_set_no_socket_ops(coap_context_t *context,
  * TLS, WS, WSS) in any split. They are processed before the function
  * returns, unless the session is in use (for example this is called from one
  * of its handlers or from another thread while a handler runs); stream bytes
- * are then kept in order and processed once it is not, and a datagram is
- * dropped.
+ * are then kept in order and processed once it is no longer in use, and a
+ * datagram is dropped.
  *
- * The session is the client session whose addresses are @p local (if not
- * NULL) and @p remote, else the session from @p remote on the endpoint whose
- * listen address is @p local. A new server session is created for a new
- * @p remote, as for a socket; for a stream, @p datalen may be @c 0 to create
- * it (and send its CSM) before any bytes arrive.
+ * The session is the client session whose remote address is
+ * @p addr_info->remote and whose local address is @p addr_info->local (any
+ * local address if the ns_id of @p addr_info->local is NULL), else the session
+ * from @p addr_info->remote on the endpoint whose listen address is
+ * @p addr_info->local. A new server session is created for a new
+ * @p addr_info->remote, as for a socket; for a stream, @p datalen may be @c 0
+ * to create it (and send its CSM) before any bytes arrive.
  *
- * @param context The CoAP context.
- * @param local   The local AF_NO_SOCKET address: the endpoint's listen
- *                address, or a client session's local address, or NULL for
- *                a client session.
- * @param remote  The peer's AF_NO_SOCKET address.
- * @param data    The received bytes.
- * @param datalen The number of bytes in @p data.
+ * @param context   The CoAP context.
+ * @param addr_info The addresses of the link, both set by
+ *                  coap_address_set_no_socket(). The remote address is the
+ *                  peer's. The local address is the endpoint's listen address,
+ *                  or a client session's local address, and may have a NULL
+ *                  ns_id for a client session, or for an endpoint whose
+ *                  listen address has one.
+ * @param data      The received bytes.
+ * @param datalen   The number of bytes in @p data.
  *
  * @return @c 1 if the bytes were taken, @c 0 if not (no such session or
  *         endpoint, the session is closed, or a datagram was dropped).
  */
 COAP_API int coap_no_socket_received(coap_context_t *context,
-                                     const coap_address_t *local,
-                                     const coap_address_t *remote,
+                                     coap_addr_tuple_t *addr_info,
                                      const uint8_t *data, size_t datalen);
 
 /**
  * Tells libcoap that the application's link for a session can take more
- * bytes after its write handler wrote fewer than asked, or that a link its
- * establish handler returned @c 0 for is now open.
+ * bytes after its write handler wrote fewer than asked, or that a link's
+ * opening, for which its establish handler returned @c 0, has completed.
  *
- * @param context The CoAP context.
- * @param local   As for coap_no_socket_received().
- * @param remote  As for coap_no_socket_received().
+ * @param context   The CoAP context.
+ * @param addr_info As for coap_no_socket_received().
  */
 COAP_API void coap_no_socket_writable(coap_context_t *context,
-                                      const coap_address_t *local,
-                                      const coap_address_t *remote);
+                                      coap_addr_tuple_t *addr_info);
 
 /**
  * Tells libcoap that the application's link for a session has gone. The
  * session is disconnected as on a socket reset, and the close handler is
  * called.
  *
- * @param context The CoAP context.
- * @param local   As for coap_no_socket_received().
- * @param remote  As for coap_no_socket_received().
+ * @param context   The CoAP context.
+ * @param addr_info As for coap_no_socket_received().
  */
 COAP_API void coap_no_socket_closed(coap_context_t *context,
-                                    const coap_address_t *local,
-                                    const coap_address_t *remote);
+                                    coap_addr_tuple_t *addr_info);
 
 #if !defined(WITH_LWIP) && !defined(RIOT_VERSION) && !defined(WITH_CONTIKI)
 /**

@@ -117,6 +117,7 @@ install-man: install-man3 install-man5 install-man7
 	@echo ".so man3/coap_address.3" > coap_sockaddr_un.3
 	@echo ".so man3/coap_address.3" > coap_address_set_unix_domain.3
 	@echo ".so man3/coap_address.3" > coap_host_is_unix_domain.3
+	@echo ".so man3/coap_address.3" > coap_host_is_no_socket.3
 	@echo ".so man3/coap_address.3" > coap_is_bcast.3
 	@echo ".so man3/coap_address.3" > coap_is_mcast.3
 	@echo ".so man3/coap_address.3" > coap_is_af_unix.3

@@ -84,7 +84,6 @@ global:
   coap_context_set_max_idle_sessions;
   coap_context_set_max_server_sessions;
   coap_context_set_max_token_size;
-  coap_context_set_no_socket_ops;
   coap_context_set_pki;
   coap_context_set_pki_root_cas;
   coap_context_set_psk2;
@@ -150,6 +149,7 @@ global:
   coap_get_uri_path;
   coap_handle_event;
   coap_host_is_llc;
+  coap_host_is_no_socket;
   coap_host_is_unix_domain;
   coap_insert_optlist;
   coap_io_do_epoll;
@@ -355,6 +355,7 @@ global:
   coap_set_event_handler;
   coap_set_log_handler;
   coap_set_log_level;
+  coap_set_no_socket_ops;
   coap_set_prng;
   coap_set_show_pdu_output;
   coap_show_pdu;

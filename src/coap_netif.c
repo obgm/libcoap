@@ -30,15 +30,21 @@ coap_netif_available(coap_session_t *session) {
 /*
  * An AF_NO_SOCKET session or endpoint has no socket: its bytes are carried by
  * the application, through the handlers set by
- * coap_context_set_no_socket_ops().
+ * coap_set_no_socket_ops().
  */
 static int
-coap_netif_no_socket_ok(coap_context_t *context) {
-  if (!context->no_socket_ops.write) {
-    coap_log_warn("AF_NO_SOCKET: coap_context_set_no_socket_ops() not called\n");
+coap_netif_no_socket_ok(void) {
+  if (!coap_no_socket_ops.write) {
+    coap_log_warn("AF_NO_SOCKET: coap_set_no_socket_ops() not called\n");
     return 0;
   }
   return 1;
+}
+
+/* The application's pointer for the link of a session */
+static coap_no_socket_id_t
+coap_netif_no_socket_id(const coap_session_t *session) {
+  return coap_address_get_no_socket_id(&session->addr_info.remote);
 }
 
 #if COAP_CLIENT_SUPPORT
@@ -54,18 +60,19 @@ static int
 coap_netif_no_socket_connect(coap_session_t *session,
                              const coap_address_t *local_if,
                              const coap_address_t *server) {
-  coap_context_t *context = session->context;
   int ret = 1;
 
-  if (!coap_netif_no_socket_ok(context))
+  if (!coap_netif_no_socket_ok())
     return -1;
   coap_address_set_no_socket(&session->addr_info.remote,
                              coap_address_get_no_socket_id(server));
   coap_address_set_no_socket(&session->addr_info.local,
                              coap_address_get_no_socket_id(local_if));
   session->sock.fd = COAP_INVALID_SOCKET;
-  if (context->no_socket_ops.establish)
-    coap_lock_callback_ret(ret, context->no_socket_ops.establish(session));
+  if (coap_no_socket_ops.establish)
+    coap_lock_callback_ret(ret,
+                           coap_no_socket_ops.establish(session,
+                                                        coap_netif_no_socket_id(session)));
   if (ret < 0) {
     coap_log_debug("*  %s: netif: application could not open link\n",
                    coap_session_str(session));
@@ -79,7 +86,7 @@ coap_netif_no_socket_connect(coap_session_t *session,
 static int
 coap_netif_no_socket_listen(coap_endpoint_t *endpoint,
                             const coap_address_t *listen_addr) {
-  if (!coap_netif_no_socket_ok(endpoint->context))
+  if (!coap_netif_no_socket_ok())
     return 0;
   coap_address_set_no_socket(&endpoint->bind_addr,
                              coap_address_get_no_socket_id(listen_addr));
@@ -467,7 +474,9 @@ coap_netif_no_socket_dgrm_write(coap_session_t *session, const uint8_t *data,
   ssize_t bytes_written;
 
   coap_lock_callback_ret(bytes_written,
-                         session->context->no_socket_ops.write(session, data, datalen));
+                         coap_no_socket_ops.write(session,
+                                                  coap_netif_no_socket_id(session),
+                                                  data, datalen));
   if (bytes_written > 0 && (size_t)bytes_written != datalen) {
     /* A datagram goes whole or not at all */
     bytes_written = -1;
@@ -488,8 +497,9 @@ coap_netif_no_socket_dgrm_close(coap_session_t *session) {
   /* A server session shares its endpoint's link, which it does not close */
   if (coap_netif_available(session)) {
     session->sock.flags = COAP_SOCKET_EMPTY;
-    if (session->context->no_socket_ops.close)
-      coap_lock_callback(session->context->no_socket_ops.close(session));
+    if (coap_no_socket_ops.close)
+      coap_lock_callback(coap_no_socket_ops.close(session,
+                                                  coap_netif_no_socket_id(session)));
   }
 }
 
@@ -536,7 +546,9 @@ coap_netif_no_socket_strm_write(coap_session_t *session, const uint8_t *data,
    */
   session->ns_in_write = 1;
   coap_lock_callback_ret(bytes_written,
-                         session->context->no_socket_ops.write(session, data, datalen));
+                         coap_no_socket_ops.write(session,
+                                                  coap_netif_no_socket_id(session),
+                                                  data, datalen));
   session->ns_in_write = 0;
   if (bytes_written < 0 || (size_t)bytes_written > datalen) {
     coap_log_debug("*  %s: netif: failed to send %" PRIuS " bytes state %d\n",
@@ -568,8 +580,9 @@ coap_netif_no_socket_strm_close(coap_session_t *session) {
     session->ns_rx_buf = NULL;
     session->ns_rx_buf_len = 0;
     session->ns_rx_buf_size = 0;
-    if (session->context->no_socket_ops.close)
-      coap_lock_callback(session->context->no_socket_ops.close(session));
+    if (coap_no_socket_ops.close)
+      coap_lock_callback(coap_no_socket_ops.close(session,
+                                                  coap_netif_no_socket_id(session)));
   }
 }
 #endif /* !COAP_DISABLE_TCP */

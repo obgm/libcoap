@@ -23,6 +23,12 @@
 extern "C" {
 #endif
 
+/**
+ * The application's opaque pointer that identifies the link of an
+ * AF_NO_SOCKET address. libcoap does not dereference it.
+ */
+typedef void *coap_no_socket_id_t;
+
 #if defined(WITH_LWIP)
 
 #include <lwip/ip_addr.h>
@@ -195,15 +201,21 @@ struct coap_sockaddr_un {
 /**
  * An address family known only to libcoap: the session or endpoint has no
  * socket, and its bytes are carried by the application (see
- * coap_context_set_no_socket_ops()). It is outside the range any socket
+ * coap_set_no_socket_ops()). It is outside the range any socket
  * library uses, and fits in an 8 bit sa_family_t.
  */
 #define AF_NO_SOCKET 0xfe
 #endif /* AF_NO_SOCKET */
 
+/*
+ * ns_id holds the application's coap_no_socket_id_t for the link, copied in
+ * and out by coap_address_set_no_socket() and coap_address_get_no_socket_id().
+ * It is not a pointer member, as that aligns the union to 8 bytes on 64 bit
+ * platforms, and so changes the size of coap_address_t.
+ */
 struct coap_sockaddr_no_socket {
   sa_family_t ns_family; /* AF_NO_SOCKET */
-  uint32_t ns_id;        /* The application's identifier for the link */
+  uint32_t ns_id[sizeof(coap_no_socket_id_t) / sizeof(uint32_t)];
 };
 #endif /* COAP_AF_NO_SOCKET_SUPPORT */
 
@@ -343,26 +355,27 @@ int coap_address_set_unix_domain(coap_address_t *addr,
 /**
  * Sets @p addr to an AF_NO_SOCKET address: one whose bytes are carried by
  * the application rather than by a socket (see
- * coap_context_set_no_socket_ops()). All other fields are cleared.
+ * coap_set_no_socket_ops()). All other fields are cleared.
  *
- * @param addr coap_address_t to update.
- * @param id   The application's identifier for the link (for example a
- *             connection handle). Two AF_NO_SOCKET addresses are equal if
- *             their identifiers are.
+ * @param addr  coap_address_t to update.
+ * @param ns_id The application's opaque pointer that identifies the link (for
+ *              example to its own link structure). libcoap does not
+ *              dereference it. Two AF_NO_SOCKET addresses are equal if their
+ *              pointers are. May be NULL.
  *
  * @return @c 1 success, @c 0 failure (AF_NO_SOCKET is not supported).
  */
-int coap_address_set_no_socket(coap_address_t *addr, uint32_t id);
+int coap_address_set_no_socket(coap_address_t *addr, coap_no_socket_id_t ns_id);
 
 /**
- * Returns the application's identifier of an AF_NO_SOCKET address, as given
+ * Returns the application's opaque pointer of an AF_NO_SOCKET address, as given
  * to coap_address_set_no_socket().
  *
  * @param addr The address.
  *
- * @return The identifier, or @c 0 if @p addr is not an AF_NO_SOCKET address.
+ * @return The pointer, or @c NULL if @p addr is not an AF_NO_SOCKET address.
  */
-uint32_t coap_address_get_no_socket_id(const coap_address_t *addr);
+coap_no_socket_id_t coap_address_get_no_socket_id(const coap_address_t *addr);
 
 /**
  * Checks if given address @p a denotes an AF_NO_SOCKET address. This function

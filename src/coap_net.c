@@ -799,22 +799,24 @@ coap_af_no_socket_is_supported(void) {
 #endif /* ! COAP_AF_NO_SOCKET_SUPPORT */
 }
 
-COAP_API int
-coap_context_set_no_socket_ops(coap_context_t *context,
-                               const coap_no_socket_ops_t *ops) {
 #if COAP_AF_NO_SOCKET_SUPPORT
-  if (!context || !ops || !ops->write) {
-    coap_log_warn("coap_context_set_no_socket_ops: context and ops->write must be defined\n");
+coap_no_socket_ops_t coap_no_socket_ops;
+#endif /* COAP_AF_NO_SOCKET_SUPPORT */
+
+COAP_API int
+coap_set_no_socket_ops(const coap_no_socket_ops_t *ops) {
+#if COAP_AF_NO_SOCKET_SUPPORT
+  if (!ops || !ops->write) {
+    coap_log_warn("coap_set_no_socket_ops: ops->write must be defined\n");
     return 0;
   }
   coap_lock_lock(return 0);
-  context->no_socket_ops = *ops;
+  coap_no_socket_ops = *ops;
   coap_lock_unlock();
   return 1;
 #else /* ! COAP_AF_NO_SOCKET_SUPPORT */
-  (void)context;
   (void)ops;
-  coap_log_warn("coap_context_set_no_socket_ops: AF_NO_SOCKET not supported\n");
+  coap_log_warn("coap_set_no_socket_ops: AF_NO_SOCKET not supported\n");
   return 0;
 #endif /* ! COAP_AF_NO_SOCKET_SUPPORT */
 }
@@ -3149,30 +3151,32 @@ coap_accept_endpoint(coap_context_t *ctx, coap_endpoint_t *endpoint,
  */
 
 /*
- * Finds the AF_NO_SOCKET session for @p local and @p remote: a client
- * session, or a session from @p remote on the endpoint whose listen address
- * is @p local. *ep_found is set to that endpoint, whether or not the session
- * exists yet.
+ * Finds the AF_NO_SOCKET session for @p addr_info: a client session (with any
+ * local address if the local ns_id is NULL), or a session from the remote
+ * address on the endpoint whose listen address is the local one. *ep_found is
+ * set to that endpoint, whether or not the session exists yet.
  */
 static coap_session_t *
-coap_no_socket_find(coap_context_t *ctx, const coap_address_t *local,
-                    const coap_address_t *remote, coap_endpoint_t **ep_found) {
+coap_no_socket_find(coap_context_t *ctx, const coap_addr_tuple_t *addr_info,
+                    coap_endpoint_t **ep_found) {
+  const coap_address_t *local = &addr_info->local;
+  const coap_address_t *remote = &addr_info->remote;
   coap_session_t *s, *rtmp;
 
   *ep_found = NULL;
-  if (!coap_is_af_no_socket(remote) ||
-      (local && !coap_is_af_no_socket(local)))
+  if (!coap_is_af_no_socket(remote) || !coap_is_af_no_socket(local))
     return NULL;
 #if COAP_CLIENT_SUPPORT
   SESSIONS_ITER(ctx->sessions, s, rtmp) {
     if (COAP_SESSION_IS_NO_SOCKET(s) &&
         coap_address_equals(&s->addr_info.remote, remote) &&
-        (!local || coap_address_equals(&s->addr_info.local, local)))
+        (!coap_address_get_no_socket_id(local) ||
+         coap_address_equals(&s->addr_info.local, local)))
       return s;
   }
 #endif /* COAP_CLIENT_SUPPORT */
 #if COAP_SERVER_SUPPORT
-  if (local) {
+  {
     coap_endpoint_t *ep;
 
     LL_FOREACH(ctx->endpoint, ep) {
@@ -3200,7 +3204,7 @@ coap_no_socket_find(coap_context_t *ctx, const coap_address_t *local,
 static int
 coap_no_socket_dgrm_received(coap_context_t *ctx, coap_endpoint_t *ep,
                              coap_session_t *session,
-                             const coap_address_t *remote,
+                             const coap_addr_tuple_t *addr_info,
                              const uint8_t *data, size_t datalen,
                              coap_tick_t now) {
   coap_packet_t packet;
@@ -3212,7 +3216,7 @@ coap_no_socket_dgrm_received(coap_context_t *ctx, coap_endpoint_t *ep,
   if (ep) {
 #if COAP_SERVER_SUPPORT
     coap_address_set_no_socket(&packet.addr_info.remote,
-                               coap_address_get_no_socket_id(remote));
+                               coap_address_get_no_socket_id(&addr_info->remote));
     coap_address_copy(&packet.addr_info.local, &ep->bind_addr);
     /* Only the DTLS first byte checks read the payload here */
     packet.payload = (unsigned char *)coap_malloc_type(COAP_STRING, datalen);
@@ -3221,7 +3225,9 @@ coap_no_socket_dgrm_received(coap_context_t *ctx, coap_endpoint_t *ep,
     memcpy(packet.payload, data, datalen);
     packet.length = datalen;
     session = coap_endpoint_get_session(ep, &packet, now);
-#endif /* COAP_SERVER_SUPPORT */
+#else /* ! COAP_SERVER_SUPPORT */
+    (void)addr_info;
+#endif /* ! COAP_SERVER_SUPPORT */
   } else if (session) {
     if (!coap_netif_available(session))
       return 0;
@@ -3487,25 +3493,24 @@ coap_no_socket_drain(coap_context_t *ctx) {
 #endif /* !COAP_DISABLE_TCP */
 
 int
-coap_no_socket_received_lkd(coap_context_t *ctx, const coap_address_t *local,
-                            const coap_address_t *remote,
+coap_no_socket_received_lkd(coap_context_t *ctx, coap_addr_tuple_t *addr_info,
                             const uint8_t *data, size_t datalen) {
   coap_session_t *session;
   coap_endpoint_t *ep;
   coap_tick_t now;
 
   coap_lock_check_locked();
-  if (!ctx || !remote || (datalen && !data))
+  if (!ctx || !addr_info || (datalen && !data))
     return 0;
-  session = coap_no_socket_find(ctx, local, remote, &ep);
+  session = coap_no_socket_find(ctx, addr_info, &ep);
   coap_ticks(&now);
 #if COAP_SERVER_SUPPORT
   if (ep && COAP_PROTO_NOT_RELIABLE(ep->proto))
-    return coap_no_socket_dgrm_received(ctx, ep, NULL, remote, data, datalen,
-                                        now);
+    return coap_no_socket_dgrm_received(ctx, ep, NULL, addr_info, data,
+                                        datalen, now);
 #endif /* COAP_SERVER_SUPPORT */
   if (session && COAP_PROTO_NOT_RELIABLE(session->proto))
-    return coap_no_socket_dgrm_received(ctx, NULL, session, remote, data,
+    return coap_no_socket_dgrm_received(ctx, NULL, session, addr_info, data,
                                         datalen, now);
 #if !COAP_DISABLE_TCP
 #if COAP_SERVER_SUPPORT
@@ -3523,7 +3528,7 @@ coap_no_socket_received_lkd(coap_context_t *ctx, const coap_address_t *local,
     coap_address_t peer;
 
     /* A new link: accepted, as from a listening socket */
-    coap_address_copy(&peer, remote);
+    coap_address_copy(&peer, &addr_info->remote);
     session = coap_new_server_session(ctx, ep, &peer);
     if (!session)
       return 0;
@@ -3536,16 +3541,15 @@ coap_no_socket_received_lkd(coap_context_t *ctx, const coap_address_t *local,
 }
 
 void
-coap_no_socket_writable_lkd(coap_context_t *ctx, const coap_address_t *local,
-                            const coap_address_t *remote) {
+coap_no_socket_writable_lkd(coap_context_t *ctx, coap_addr_tuple_t *addr_info) {
   coap_session_t *session;
   coap_endpoint_t *ep;
   coap_tick_t now;
 
   coap_lock_check_locked();
-  if (!ctx || !remote)
+  if (!ctx || !addr_info)
     return;
-  session = coap_no_socket_find(ctx, local, remote, &ep);
+  session = coap_no_socket_find(ctx, addr_info, &ep);
   if (!session || !coap_netif_available(session))
     return;
   coap_ticks(&now);
@@ -3568,15 +3572,14 @@ coap_no_socket_writable_lkd(coap_context_t *ctx, const coap_address_t *local,
 }
 
 void
-coap_no_socket_closed_lkd(coap_context_t *ctx, const coap_address_t *local,
-                          const coap_address_t *remote) {
+coap_no_socket_closed_lkd(coap_context_t *ctx, coap_addr_tuple_t *addr_info) {
   coap_session_t *session;
   coap_endpoint_t *ep;
 
   coap_lock_check_locked();
-  if (!ctx || !remote)
+  if (!ctx || !addr_info)
     return;
-  session = coap_no_socket_find(ctx, local, remote, &ep);
+  session = coap_no_socket_find(ctx, addr_info, &ep);
   if (!session || !coap_netif_available(session))
     return;
   coap_session_disconnected_lkd(session, COAP_NACK_NOT_DELIVERABLE);
@@ -3585,59 +3588,68 @@ coap_no_socket_closed_lkd(coap_context_t *ctx, const coap_address_t *local,
 #else /* ! COAP_AF_NO_SOCKET_SUPPORT */
 
 int
-coap_no_socket_received_lkd(coap_context_t *ctx, const coap_address_t *local,
-                            const coap_address_t *remote,
+coap_no_socket_received_lkd(coap_context_t *ctx, coap_addr_tuple_t *addr_info,
                             const uint8_t *data, size_t datalen) {
   (void)ctx;
-  (void)local;
-  (void)remote;
+  (void)addr_info;
   (void)data;
   (void)datalen;
   return 0;
 }
 
 void
-coap_no_socket_writable_lkd(coap_context_t *ctx, const coap_address_t *local,
-                            const coap_address_t *remote) {
+coap_no_socket_writable_lkd(coap_context_t *ctx, coap_addr_tuple_t *addr_info) {
   (void)ctx;
-  (void)local;
-  (void)remote;
+  (void)addr_info;
 }
 
 void
-coap_no_socket_closed_lkd(coap_context_t *ctx, const coap_address_t *local,
-                          const coap_address_t *remote) {
+coap_no_socket_closed_lkd(coap_context_t *ctx, coap_addr_tuple_t *addr_info) {
   (void)ctx;
-  (void)local;
-  (void)remote;
+  (void)addr_info;
 }
 #endif /* ! COAP_AF_NO_SOCKET_SUPPORT */
 
+/*
+ * Another thread may be waiting in coap_io_process(), with nothing of its own
+ * to wake it: have it look at what has changed (a response has arrived, a
+ * session has closed, or a retransmission is now due earlier).
+ */
+static void
+coap_no_socket_wake(coap_context_t *ctx) {
+#if COAP_AF_NO_SOCKET_SUPPORT
+  if (ctx)
+    coap_update_io_timer(ctx, 0);
+#else /* ! COAP_AF_NO_SOCKET_SUPPORT */
+  (void)ctx;
+#endif /* ! COAP_AF_NO_SOCKET_SUPPORT */
+}
+
 COAP_API int
-coap_no_socket_received(coap_context_t *ctx, const coap_address_t *local,
-                        const coap_address_t *remote,
+coap_no_socket_received(coap_context_t *ctx, coap_addr_tuple_t *addr_info,
                         const uint8_t *data, size_t datalen) {
   int ret;
 
   coap_lock_lock(return 0);
-  ret = coap_no_socket_received_lkd(ctx, local, remote, data, datalen);
+  ret = coap_no_socket_received_lkd(ctx, addr_info, data, datalen);
+  coap_no_socket_wake(ctx);
   coap_lock_unlock();
   return ret;
 }
 
 COAP_API void
-coap_no_socket_writable(coap_context_t *ctx, const coap_address_t *local,
-                        const coap_address_t *remote) {
+coap_no_socket_writable(coap_context_t *ctx, coap_addr_tuple_t *addr_info) {
   coap_lock_lock(return);
-  coap_no_socket_writable_lkd(ctx, local, remote);
+  coap_no_socket_writable_lkd(ctx, addr_info);
+  coap_no_socket_wake(ctx);
   coap_lock_unlock();
 }
 
 COAP_API void
-coap_no_socket_closed(coap_context_t *ctx, const coap_address_t *local,
-                      const coap_address_t *remote) {
+coap_no_socket_closed(coap_context_t *ctx, coap_addr_tuple_t *addr_info) {
   coap_lock_lock(return);
-  coap_no_socket_closed_lkd(ctx, local, remote);
+  coap_no_socket_closed_lkd(ctx, addr_info);
+  coap_no_socket_wake(ctx);
   coap_lock_unlock();
 }
 

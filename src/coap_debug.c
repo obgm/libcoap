@@ -493,7 +493,8 @@ coap_print_ip_addr(const coap_address_t *addr, char *buf, size_t len) {
 #endif /* COAP_AF_LLC_SUPPORT */
 #if COAP_AF_NO_SOCKET_SUPPORT
   case AF_NO_SOCKET:
-    snprintf(buf, len, "no-socket[%08" PRIx32 "]", addr->addr.ns.ns_id);
+    snprintf(buf, len, "no-socket[0x%" PRIxPTR "]",
+             (uintptr_t)coap_address_get_no_socket_id(addr));
     return buf;
 #endif /* COAP_AF_NO_SOCKET_SUPPORT */
   default:
