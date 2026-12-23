@@ -5868,7 +5868,7 @@ coap_check_async(coap_context_t *context, coap_tick_t now, coap_tick_t *tim_rem)
         coap_free_async_lkd(session, async);
         coap_session_unhold_lkd(session);
       } else {
-        next_due = async->delay - now;
+        next_due = min(next_due, async->delay - now);
         ret = 1;
       }
     }

@@ -510,6 +510,41 @@ t_check_async_at(coap_context_t *context, coap_tick_t now, coap_tick_t *tim_rem)
   return pending;
 }
 
+/* The time to wait is for the async that is due first, in any order. */
+static void
+t_async_next_due(void) {
+  static const coap_tick_t delays[][2] = {
+    { 60 * COAP_TICKS_PER_SECOND, COAP_TICKS_PER_SECOND },
+    { COAP_TICKS_PER_SECOND, 60 * COAP_TICKS_PER_SECOND }
+  };
+  coap_context_t *context = coap_new_context(NULL);
+  coap_session_t *s;
+  coap_async_t *first, *second;
+  coap_tick_t tim_rem;
+  size_t i;
+
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(context);
+  coap_context_set_async_limits(context, 2, 2);
+  s = coap_new_client_session(context, NULL, coap_session_get_addr_remote(session),
+                              COAP_PROTO_UDP);
+  CU_ASSERT_PTR_NOT_NULL(s);
+  first = s ? t_register_pending(s, 1) : NULL;
+  second = s ? t_register_pending(s, 2) : NULL;
+  CU_ASSERT(first && second);
+  if (first && second) {
+    for (i = 0; i < 2; i++) {
+      first->delay = delays[i][0];
+      second->delay = delays[i][1];
+      tim_rem = 0;
+      CU_ASSERT(t_check_async_at(context, 0, &tim_rem));
+      CU_ASSERT_EQUAL(tim_rem, COAP_TICKS_PER_SECOND);
+    }
+  }
+  if (s)
+    coap_session_release(s);
+  coap_free_context(context);
+}
+
 static void
 t_async_delay_wrap(void) {
   coap_context_t *context = coap_new_context(NULL);
@@ -2018,6 +2053,7 @@ t_init_session_tests(void) {
 
 #if COAP_SERVER_SUPPORT && COAP_ASYNC_SUPPORT
   SESSION_TEST(suite, t_async_limits);
+  SESSION_TEST(suite, t_async_next_due);
   SESSION_TEST(suite, t_async_delay_wrap);
   SESSION_TEST(suite, t_async_repeat_request);
   SESSION_TEST(suite, t_observe_local_address);
