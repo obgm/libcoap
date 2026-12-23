@@ -1566,6 +1566,41 @@ t_session_mcast_con_dropped(void) {
 }
 
 #if COAP_SERVER_SUPPORT
+/* Only a session based cache entry goes away with its session. */
+static void
+t_cache_session_release(void) {
+  static const coap_cache_session_based_t types[] = {
+    COAP_CACHE_NOT_SESSION_BASED,
+    COAP_CACHE_IS_SESSION_BASED,
+    COAP_CACHE_IS_SESSION_BASED_NO_DATA
+  };
+  size_t i;
+
+  for (i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
+    coap_context_t *l_ctx = coap_new_context(NULL);
+    coap_session_t *s;
+    coap_pdu_t *req;
+
+    ReturnIf_CU_ASSERT_PTR_NOT_NULL(l_ctx);
+    s = t_setup_session(l_ctx, COAP_PROTO_UDP, 20021);
+    req = coap_pdu_init(COAP_MESSAGE_CON, COAP_REQUEST_CODE_GET, 1, 64);
+    CU_ASSERT(s && req);
+    if (s && req) {
+      req->session = s;
+      coap_add_option(req, COAP_OPTION_URI_PATH, 4, (const uint8_t *)"test");
+      CU_ASSERT_PTR_NOT_NULL(coap_new_cache_entry(s, req, COAP_CACHE_RECORD_PDU,
+                                                  types[i], 0));
+    }
+    coap_delete_pdu(req);
+    if (s)
+      coap_session_release(s);
+    CU_ASSERT_EQUAL(l_ctx->cache != NULL, types[i] == COAP_CACHE_NOT_SESSION_BASED);
+    if (l_ctx->cache)
+      CU_ASSERT_PTR_NULL(coap_cache_get_pdu(l_ctx->cache)->session);
+    coap_free_context(l_ctx);
+  }
+}
+
 static void
 t_cache_expire_wrap(void) {
   coap_context_t *l_ctx = coap_new_context(NULL);
@@ -2079,6 +2114,7 @@ t_init_session_tests(void) {
   SESSION_TEST(suite, t_session_mcast_con_dropped);
 #if COAP_SERVER_SUPPORT
   SESSION_TEST(suite, t_session_unlimited_server_sessions);
+  SESSION_TEST(suite, t_cache_session_release);
   SESSION_TEST(suite, t_cache_expire_wrap);
   SESSION_TEST(suite, t_session_notify_send_fail);
   SESSION_TEST(suite, t_session_notify_block_wait_wrap);
