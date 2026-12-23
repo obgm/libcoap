@@ -640,6 +640,8 @@ coap_session_mfree(coap_session_t *session) {
     /* cp->session is NULL if not session based */
     if (cp->session == session) {
       coap_delete_cache_entry(session->context, cp);
+    } else if (cp->pdu && cp->pdu->session == session) {
+      cp->pdu->session = NULL;
     }
   }
 #endif /* COAP_PROXY_SUPPORT */

@@ -207,7 +207,8 @@ coap_new_cache_entry_lkd(coap_session_t *session, const coap_pdu_t *pdu,
   }
 
   memset(entry, 0, sizeof(coap_cache_entry_t));
-  entry->session = session;
+  if (session_based != COAP_CACHE_NOT_SESSION_BASED)
+    entry->session = session;
   if (record_pdu == COAP_CACHE_RECORD_PDU) {
     entry->pdu = coap_const_pdu_reference_lkd(pdu);
   }
