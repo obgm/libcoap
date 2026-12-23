@@ -1755,6 +1755,41 @@ t_block1_last_used_at_wrap(void) {
   check_block1_timeout(wait, 0, wait);
   check_block1_timeout(wait, wait, 0);
 }
+
+/* The short timeout of an upload that has seen its last block, but still has
+ * blocks missing, must not be used for the other uploads of the session. */
+static void
+t_block1_missing_block_timeout(void) {
+  coap_context_t context = { .lg_srcv_cnt = 2 };
+  coap_lg_srcv_t other = {
+    .block_option = COAP_OPTION_BLOCK1,
+    .last_used = COAP_TICKS_PER_SECOND,
+    .ref = 1 /* Keep the stack entry alive on expiry. */
+  };
+  coap_lg_srcv_t missing = {
+    .next = &other,
+    .block_option = COAP_OPTION_BLOCK1,
+    .last_used = 2 * COAP_TICKS_PER_SECOND,
+    .no_more_seen = 1
+  };
+  coap_session_t session = {
+    .context = &context,
+    .proto = COAP_PROTO_UDP,
+    .lg_srcv = &missing,
+    .ack_timeout = COAP_DEFAULT_ACK_TIMEOUT,
+    .ack_random_factor = COAP_DEFAULT_ACK_RANDOM_FACTOR,
+    .max_retransmit = COAP_DEFAULT_MAX_RETRANSMIT
+  };
+  coap_tick_t tim_rem;
+
+  coap_lock_lock(CU_FAIL_FATAL("cannot lock libcoap"));
+  CU_ASSERT(coap_block_check_lg_srcv_timeouts(&session, 11 * COAP_TICKS_PER_SECOND,
+                                              &tim_rem) == 1);
+  coap_lock_unlock();
+  CU_ASSERT_EQUAL(tim_rem, COAP_TICKS_PER_SECOND);
+  CU_ASSERT_PTR_EQUAL(session.lg_srcv, &missing);
+  CU_ASSERT_PTR_EQUAL(missing.next, &other);
+}
 #endif /* COAP_SERVER_SUPPORT */
 
 static void
@@ -2010,6 +2045,7 @@ t_init_block_tests(void) {
 #if COAP_SERVER_SUPPORT
   BLOCK_TEST(suite, t_block1_deadline_at_wrap);
   BLOCK_TEST(suite, t_block1_last_used_at_wrap);
+  BLOCK_TEST(suite, t_block1_missing_block_timeout);
   BLOCK_TEST(suite, t_block_response_etag);
   BLOCK_TEST(suite, t_block2_late_size_change);
   BLOCK_TEST(suite, t_block_restart_body);
