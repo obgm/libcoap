@@ -7,7 +7,7 @@ contact_links:
     url: https://libcoap.net/documentation.html
     about: Documentation information for libcoap
   - name: Latest libcoap API Documentation
-    url: https://libcoap.net/doc/reference/develop/modules.html
+    url: https://libcoap.net/doc/reference/develop/topics.html
     about: Latest API information for libcoap
   - name: Latest libcoap Manual Pages
     url: https://libcoap.net/doc/reference/develop/manpage.html
