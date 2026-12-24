@@ -1938,6 +1938,72 @@ fail:
   coap_free(session2);
 }
 
+#if COAP_WITH_OBSERVE_PERSIST
+/*
+ * An OSCORE observation is restored after a restart of the server. When its
+ * session goes, the context of the application still has the recipient.
+ */
+static void
+t_oscore_persist_observe(void) {
+  static const char conf_data[] =
+      "master_secret,hex,\"0102030405060708090a0b0c0d0e0f10\"\n"
+      "sender_id,ascii,\"server\"\n"
+      "recipient_id,ascii,\"client\"\n";
+  const coap_str_const_t conf = { sizeof(conf_data) - 1,
+                                  (const uint8_t *)conf_data
+                                };
+  /* CON GET mid 1, token 01, Observe 0, Uri-Path "x" */
+  static const uint8_t request[] = {
+    0x41, 0x01, 0x00, 0x01, 0x01, 0x60, 0x51, 'x'
+  };
+  /* recipient_id "client", and nothing else */
+  static const uint8_t info[] = {
+    0x85, 0x46, 'c', 'l', 'i', 'e', 'n', 't', 0xf6, 0xf6, 0xf6, 0xf6
+  };
+  const coap_bin_const_t raw_packet = { sizeof(request), request };
+  const coap_bin_const_t oscore_info = { sizeof(info), info };
+  coap_context_t *s_ctx;
+  coap_endpoint_t *endpoint;
+  coap_resource_t *resource;
+  coap_subscription_t *sub;
+  coap_addr_tuple_t tuple;
+  coap_address_t saddr;
+
+  coap_address_init(&saddr);
+  saddr.size = sizeof(struct sockaddr_in6);
+  saddr.addr.sin6.sin6_family = AF_INET6;
+  saddr.addr.sin6.sin6_addr = in6addr_loopback;
+
+  s_ctx = coap_new_context(NULL);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(s_ctx);
+  endpoint = coap_new_endpoint(s_ctx, &saddr, COAP_PROTO_UDP);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(endpoint);
+  resource = coap_resource_init(coap_make_str_const("x"), 0);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(resource);
+  coap_resource_set_get_observable(resource, 1);
+  coap_add_resource(s_ctx, resource);
+  CU_ASSERT(coap_context_oscore_server(s_ctx, coap_new_oscore_conf(conf, NULL,
+                                       NULL, 0)) == 1);
+
+  coap_address_copy(&tuple.local, &endpoint->bind_addr);
+  coap_address_copy(&tuple.remote, &endpoint->bind_addr);
+  coap_address_set_port(&tuple.remote, 40002);
+  sub = coap_persist_observe_add(s_ctx, COAP_PROTO_UDP, &endpoint->bind_addr,
+                                 &tuple, &raw_packet, &oscore_info);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(sub);
+  CU_ASSERT_PTR_NOT_NULL(sub->session->recipient_ctx);
+  CU_ASSERT_PTR_NOT_NULL(sub->session->associations);
+
+  /* Frees the session */
+  coap_free_endpoint(endpoint);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(s_ctx->p_osc_ctx);
+  CU_ASSERT_PTR_NOT_NULL(s_ctx->p_osc_ctx->recipient_chain);
+
+fail:
+  coap_free_context(s_ctx);
+}
+#endif /* COAP_WITH_OBSERVE_PERSIST */
+
 /*
  * t_find_3: External find returns NULL - falls through to internal storage.
  */
@@ -3514,6 +3580,9 @@ t_init_oscore_tests(void) {
     OSCORE_TEST(t_find_ram_reuse);
     OSCORE_TEST(t_find_3);
     OSCORE_TEST(t_find_4);
+#if COAP_WITH_OBSERVE_PERSIST
+    OSCORE_TEST(t_oscore_persist_observe);
+#endif /* COAP_WITH_OBSERVE_PERSIST */
 
     OSCORE_TEST(t_replay_roll_back);
 
