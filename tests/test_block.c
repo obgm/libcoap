@@ -195,7 +195,7 @@ bert_put_handler(coap_resource_t *resource COAP_UNUSED,
 }
 
 static void
-check_bert_callback_put(uint32_t limit, size_t length) {
+check_bert_callback_put(uint32_t limit, size_t length, size_t server_max) {
   const uint8_t token = 0x42;
   bert_source_t source = { length, 0 };
   coap_context_t *ctx = coap_new_context(NULL);
@@ -227,6 +227,8 @@ check_bert_callback_put(uint32_t limit, size_t length) {
   CU_ASSERT_PTR_NOT_NULL(client);
   if (!client)
     goto done;
+  /* For the server session only, which is created by the accept */
+  coap_context_set_max_block_size(ctx, server_max);
   for (i = 0; i < 50 && client->state != COAP_SESSION_STATE_ESTABLISHED; i++)
     coap_io_process(ctx, 10);
   CU_ASSERT(client->csm_bert_rem_support);
@@ -254,8 +256,10 @@ done:
 static void
 t_block_bert_callback_put(void) {
   /* One BERT unit per message, then room for several units per message. */
-  check_bert_callback_put(1472, 4096);
-  check_bert_callback_put(4096, 4609);
+  check_bert_callback_put(1472, 4096, 0);
+  check_bert_callback_put(4096, 4609, 0);
+  /* The maximum block size is not for BERT */
+  check_bert_callback_put(4096, 4609, 512);
 }
 #endif /* ! COAP_DISABLE_TCP && COAP_IPV4_SUPPORT */
 
@@ -1044,6 +1048,9 @@ block1_request_payload(coap_session_t *s, coap_option_num_t opt, uint32_t blk,
   return pdu;
 }
 
+/* Number of bodies that the server held at the end of block1_put_data() */
+static size_t block1_bodies_left;
+
 /*
  * Sends blocks with the given Block option values and payload lengths, all
  * with the given Size1. Returns what coap_handle_request_put_block() returns
@@ -1054,6 +1061,7 @@ block1_put_data(coap_option_num_t opt, const uint32_t *blks,
                 const size_t *payload_lens, size_t count, size_t size1,
                 uint8_t *body, size_t body_size, size_t *len,
                 coap_pdu_code_t *code, uint8_t blk_szx) {
+  coap_lg_srcv_t *lg_srcv;
   coap_context_t *sctx;
   coap_session_t *ssession;
   coap_resource_t *resource;
@@ -1123,6 +1131,7 @@ block1_put_data(coap_option_num_t opt, const uint32_t *blks,
   }
   coap_lock_unlock();
 
+  LL_COUNT(ssession->lg_srcv, lg_srcv, block1_bodies_left);
   coap_session_release(ssession);
   coap_free_context(sctx);
   return ret;
@@ -1190,6 +1199,123 @@ t_block_block1_szx_downshift(void) {
                             &len, &code, 16) == 0);
   CU_ASSERT(len == sizeof(body));
   CU_ASSERT(memcmp(body, expected, sizeof(body)) == 0);
+}
+
+/*
+ * The first block is larger than the maximum, so the rest of the body has blocks
+ * of the maximum. A copy of the first packet that the network delivers late is
+ * a repeat, and not a change of the size: the body completes.
+ */
+static void
+t_block_block1_szx_downshift_late_copy(void) {
+  static const uint32_t blocks[] = {
+    (0 << 4) | (1 << 3) | 2,
+    (2 << 4) | (1 << 3) | 1,
+    (0 << 4) | (1 << 3) | 2,
+    (3 << 4) | (0 << 3) | 1
+  };
+  static const size_t payload_lens[] = { 64, 32, 64, 32 };
+  uint8_t body[128];
+  uint8_t expected[128];
+  coap_pdu_code_t code;
+  size_t len;
+
+  memset(expected, 'b', 64);
+  memset(&expected[64], 'c', 32);
+  memset(&expected[96], 'e', 32);
+  memset(body, 0, sizeof(body));
+  CU_ASSERT(block1_put_data(COAP_OPTION_BLOCK1, blocks, payload_lens, 4,
+                            sizeof(body), body, sizeof(body),
+                            &len, &code, 32) == 0);
+  CU_ASSERT(len == sizeof(body));
+  CU_ASSERT(memcmp(body, expected, sizeof(body)) == 0);
+}
+
+/*
+ * The first block sets the block size of the body. A change of the size after
+ * that is refused, with or without a maximum block size, and nothing of the
+ * body is kept.
+ */
+static void
+t_block_block1_size_change(const uint32_t *blocks, const size_t *payload_lens,
+                           size_t count) {
+  static const uint8_t max_sizes[] = { 0, 64 };
+  coap_pdu_code_t code;
+  size_t len;
+  size_t i;
+
+  for (i = 0; i < sizeof(max_sizes) / sizeof(max_sizes[0]); i++) {
+    CU_ASSERT(block1_put_data(COAP_OPTION_BLOCK1, blocks, payload_lens, count,
+                              256, NULL, 0, &len, &code, max_sizes[i]) == 1);
+    CU_ASSERT(code == COAP_RESPONSE_CODE(400));
+    CU_ASSERT(len == 0);
+    CU_ASSERT(block1_bodies_left == 0);
+  }
+}
+
+/* The maximum block size is an upper bound: smaller blocks are fine */
+static void
+t_block_block1_smaller_than_max(void) {
+  static const uint32_t blocks[] = {
+    (0 << 4) | (1 << 3) | 0,
+    (1 << 4) | (1 << 3) | 0,
+    (2 << 4) | (0 << 3) | 0
+  };
+  static const uint8_t max_sizes[] = { 32, 64, 128 };
+  static const size_t payload_lens[] = { 16, 16, 16 };
+  uint8_t body[48];
+  uint8_t expected[48];
+  coap_pdu_code_t code;
+  size_t len;
+  size_t i;
+
+  memset(expected, 'b', 16);
+  memset(&expected[16], 'c', 16);
+  memset(&expected[32], 'd', 16);
+  for (i = 0; i < sizeof(max_sizes) / sizeof(max_sizes[0]); i++) {
+    memset(body, 0, sizeof(body));
+    CU_ASSERT(block1_put_data(COAP_OPTION_BLOCK1, blocks, payload_lens, 3,
+                              sizeof(body), body, sizeof(body),
+                              &len, &code, max_sizes[i]) == 0);
+    CU_ASSERT(code != COAP_RESPONSE_CODE(400));
+    CU_ASSERT(len == sizeof(body));
+    CU_ASSERT(memcmp(body, expected, sizeof(body)) == 0);
+  }
+}
+
+static void
+t_block_block1_szx_change_mid_body(void) {
+  /* 32 byte blocks, then 16 (RFC 7959 2.5 numbering): at the second block */
+  static const uint32_t smaller_second[] = {
+    (0 << 4) | (1 << 3) | 1,
+    (2 << 4) | (1 << 3) | 0
+  };
+  static const size_t smaller_second_lens[] = { 32, 16 };
+  /* ... and at the third */
+  static const uint32_t smaller_later[] = {
+    (0 << 4) | (1 << 3) | 1,
+    (1 << 4) | (1 << 3) | 1,
+    (4 << 4) | (1 << 3) | 0
+  };
+  static const size_t smaller_later_lens[] = { 32, 32, 16 };
+  /* 16 byte blocks, then 32: at the second block */
+  static const uint32_t larger_second[] = {
+    (0 << 4) | (1 << 3) | 0,
+    (1 << 4) | (1 << 3) | 1
+  };
+  static const size_t larger_second_lens[] = { 16, 32 };
+  /* ... and at the third (offset 32 is block 1 of 32 bytes) */
+  static const uint32_t larger_later[] = {
+    (0 << 4) | (1 << 3) | 0,
+    (1 << 4) | (1 << 3) | 0,
+    (1 << 4) | (1 << 3) | 1
+  };
+  static const size_t larger_later_lens[] = { 16, 16, 32 };
+
+  t_block_block1_size_change(smaller_second, smaller_second_lens, 2);
+  t_block_block1_size_change(smaller_later, smaller_later_lens, 3);
+  t_block_block1_size_change(larger_second, larger_second_lens, 2);
+  t_block_block1_size_change(larger_later, larger_later_lens, 3);
 }
 
 static void
@@ -2062,9 +2188,12 @@ t_init_block_tests(void) {
   BLOCK_TEST(suite, t_block_block1_size1);
   BLOCK_TEST(suite, t_block_block1_after_last);
   BLOCK_TEST(suite, t_block_block1_szx_downshift);
+  BLOCK_TEST(suite, t_block_block1_szx_downshift_late_copy);
   BLOCK_TEST(suite, t_block_block1_szx_gap);
   BLOCK_TEST(suite, t_block_block1_other_request);
   BLOCK_TEST(suite, t_block_block1_other_method);
+  BLOCK_TEST(suite, t_block_block1_smaller_than_max);
+  BLOCK_TEST(suite, t_block_block1_szx_change_mid_body);
 #if COAP_Q_BLOCK_SUPPORT
   BLOCK_TEST(suite, t_block_qblock2_out_of_order);
 #endif /* COAP_Q_BLOCK_SUPPORT */

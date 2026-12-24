@@ -3659,6 +3659,13 @@ coap_handle_request_put_block(coap_context_t *context,
     goto skip_app_handler;
   }
 
+  max_block_szx = COAP_BLOCK_MAX_SIZE_GET(session->block_mode);
+  if (!block.bert && block.num == 0 && max_block_szx != -1 &&
+      block.szx > (unsigned int)max_block_szx) {
+    /* Do this for every copy of the first block, as one can arrive later on */
+    block.szx = block.aszx = max_block_szx;
+  }
+
   if (!lg_srcv) {
     /* Allocate lg_srcv to use for tracking */
     lg_srcv = coap_malloc_type(COAP_LG_SRCV, sizeof(coap_lg_srcv_t));
@@ -3681,14 +3688,7 @@ coap_handle_request_put_block(coap_context_t *context,
     cache_key_l = NULL;
     lg_srcv->content_format = fmt;
     lg_srcv->total_len = total;
-    max_block_szx = COAP_BLOCK_MAX_SIZE_GET(session->block_mode);
-    if (!block.bert && block.num == 0 && max_block_szx != -1 &&
-        (unsigned int)max_block_szx < block.szx) {
-      lg_srcv->szx = max_block_szx;
-      block.szx = block.aszx = max_block_szx;
-    } else {
-      lg_srcv->szx = block.szx;
-    }
+    lg_srcv->szx = block.szx;
     lg_srcv->block_option = block_option;
     if (observe) {
       lg_srcv->observe_length = min(coap_opt_length(observe), 3);
@@ -3705,16 +3705,18 @@ coap_handle_request_put_block(coap_context_t *context,
 #endif /* COAP_Q_BLOCK_SUPPORT */
     LL_PREPEND(session->lg_srcv, lg_srcv);
   }
-  max_block_szx = COAP_BLOCK_MAX_SIZE_GET(session->block_mode);
-  if (block.szx > lg_srcv->szx || (max_block_szx != -1 && block.szx != max_block_szx)) {
-    /* Change in SZX is not allowed */
+  if (block.szx != lg_srcv->szx ||
+      (!block.bert && max_block_szx != -1 && block.szx > (unsigned int)max_block_szx)) {
+    /*
+     * The first block sets the block size of the body, and may be smaller
+     * than the maximum (RFC 7959 2.3). The received blocks are tracked in
+     * units of that size, so a client that changes it cannot complete the body.
+     */
     coap_add_data(response, sizeof("Change in SZX invalid")-1,
                   (const uint8_t *)"Change in SZX invalid");
     coap_handle_event_lkd(session->context, COAP_EVENT_BLOCK_ISSUE, session);
     response->code = COAP_RESPONSE_CODE(400);
-    goto skip_app_handler;
-  } else {
-    lg_srcv->szx = block.szx;
+    goto free_lg_srcv;
   }
   coap_ticks(&lg_srcv->last_used);
   coap_lg_srcv_reference_lkd(lg_srcv);
@@ -3956,13 +3958,6 @@ q_block_1_check:
           goto skip_app_handler;
       }
 #endif /* COAP_Q_BLOCK_SUPPORT */
-
-      /* Check to see if block size is getting forced down */
-      max_block_szx = COAP_BLOCK_MAX_SIZE_GET(session->block_mode);
-      if (!block.bert && saved_num == 0 && max_block_szx != -1 &&
-          (unsigned int)max_block_szx < block.aszx) {
-        block.aszx = block.szx = max_block_szx;
-      }
 
       /*
        * If the last block has been seen, packets are coming in in
