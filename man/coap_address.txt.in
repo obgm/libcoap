@@ -225,6 +225,7 @@ The *coap_address_set_unix_domain*() function initializes _addr_ and then
 populates _addr_ with all the appropriate information for a Unix Domain Socket.
 The _host_ information with length _host_len_ abstracted from a CoAP URI
 is copied into _addr_'s _sun_path_ translating any %2F encoding to /.
+It is a failure if this is longer than COAP_UNIX_PATH_MAX - 1.
 
 *Function: coap_host_is_unix_domain()*
 
@@ -257,7 +258,8 @@ or'd together based on the supported libcoap functionality.
 *coap_resolve_address_info*() returns a linked list of addresses that can be
 used for session setup or NULL if there is a failure.
 
-*coap_address_set_unix_domain*() returns 1 on success or 0 on failure.
+*coap_address_set_unix_domain*() returns 1 on success or 0 on failure
+(no Unix Domain Socket support, or the path is too long).
 
 *coap_host_is_unix_domain*() returns 1 if encoded unix path name or 0 if not.
 
