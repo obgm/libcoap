@@ -1338,7 +1338,7 @@ t_block_block1_szx_gap(void) {
  * transfer.  The two requests here differ only in their Uri-Path.
  */
 static void
-t_block_block1_other_request(void) {
+check_block1_other_request(int oscore) {
   static const uint8_t token_a[] = { 0x61 };
   static const uint8_t token_b[] = { 0x62 };
   coap_context_t *sctx;
@@ -1375,6 +1375,26 @@ t_block_block1_other_request(void) {
   }
 
   coap_lock_lock(return);
+#if COAP_OSCORE_SUPPORT
+  if (oscore) {
+    static const char conf_data[] =
+        "master_secret,hex,\"0102030405060708090a0b0c0d0e0f10\"\n"
+        "sender_id,hex,\"01\"\n"
+        "recipient_id,hex,\"02\"\n";
+    const coap_str_const_t conf = { sizeof(conf_data) - 1,
+                                    (const uint8_t *)conf_data
+                                  };
+
+    CU_ASSERT(coap_context_oscore_server_lkd(sctx, coap_new_oscore_conf(conf, NULL,
+                                             NULL, 0)));
+    if (sctx->p_osc_ctx)
+      coap_oscore_session_set_recipient_ctx(ssession,
+                                            sctx->p_osc_ctx->recipient_chain);
+    CU_ASSERT_PTR_NOT_NULL(ssession->recipient_ctx);
+  }
+#else /* ! COAP_OSCORE_SUPPORT */
+  (void)oscore;
+#endif /* ! COAP_OSCORE_SUPPORT */
   res_a = coap_resource_init(coap_make_str_const("a"), 0);
   res_b = coap_resource_init(coap_make_str_const("b"), 0);
   if (res_a && res_b) {
@@ -1433,6 +1453,14 @@ t_block_block1_other_request(void) {
 
   coap_session_release(ssession);
   coap_free_context(sctx);
+}
+
+static void
+t_block_block1_other_request(void) {
+  check_block1_other_request(0);
+  /* The same, with both of the requests from one OSCORE client */
+  if (coap_oscore_is_supported())
+    check_block1_other_request(1);
 }
 
 /*

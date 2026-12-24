@@ -3658,18 +3658,14 @@ coap_handle_request_put_block(coap_context_t *context,
 #if COAP_OSCORE_SUPPORT && COAP_SERVER_SUPPORT
     /* A transfer only ever continues within the same OSCORE recipient
        context, so differing contexts (including one of them being NULL)
-       rule the lg_srcv out.  Both NULL means neither is using OSCORE,
-       which says nothing about the two transfers belonging together, so
-       the cache key decides. */
+       rule the lg_srcv out. */
     if (session->recipient_ctx != lg_srcv->recipient_ctx)
       continue;
-    if (session->recipient_ctx != NULL ||
-        memcmp(cache_key_l, lg_srcv->cache_key, sizeof(coap_cache_key_t)) == 0)
-      break;
-#else /* !COAP_OSCORE_SUPPORT && COAP_SERVER_SUPPORT */
+#endif /* COAP_OSCORE_SUPPORT && COAP_SERVER_SUPPORT */
+    /* The same context (or none) says nothing about the two transfers
+       belonging together, so the cache key decides. */
     if (memcmp(cache_key_l, lg_srcv->cache_key, sizeof(coap_cache_key_t)) == 0)
       break;
-#endif /* !COAP_OSCORE_SUPPORT && COAP_SERVER_SUPPORT */
   }
 
   if (!lg_srcv && block.num != 0 && session->block_mode & COAP_BLOCK_NOT_RANDOM_BLOCK1) {
