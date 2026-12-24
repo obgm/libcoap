@@ -15,7 +15,7 @@ INSTRUCTIONS
 Before submitting a new issue, please follow the checklist and try to find the
 answer.
 
-- [ ] I have read the documentation [libcoap Modules Documentation](https://libcoap.net/doc/reference/develop/modules.html)
+- [ ] I have read the documentation [libcoap Modules Documentation](https://libcoap.net/doc/reference/develop/topics.html)
 and the issue is not addressed there.
 - [ ] I have read the documentation [libcoap Manual Pages](https://libcoap.net/doc/reference/develop/manpage.html)
 and the issue is not addressed there.
