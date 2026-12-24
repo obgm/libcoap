@@ -214,6 +214,7 @@ coap_persist_observe_add_lkd(coap_context_t *context,
      *  nonce      (from oscore_association_t)
      */
     oscore_ctx_t *osc_ctx;
+    oscore_recipient_ctx_t *rcp_ctx = NULL;
     const uint8_t *info_buf = oscore_info->s;
     size_t info_buf_len = oscore_info->length;
     size_t ret = 0;
@@ -314,8 +315,10 @@ coap_persist_observe_add_lkd(coap_context_t *context,
 
     osc_ctx = oscore_find_context(session, oscore_key_id,
                                   have_id_context ? &id_context : NULL, NULL,
-                                  &session->recipient_ctx);
+                                  &rcp_ctx);
     if (osc_ctx) {
+      /* This gives the session a reference of its own */
+      coap_oscore_session_set_recipient_ctx(session, rcp_ctx);
       session->oscore_encryption = 1;
       oscore_new_association(session, pdu, &pdu->actual_token,
                              session->recipient_ctx,
