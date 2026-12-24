@@ -485,23 +485,18 @@ hnd_put_time(coap_resource_t *resource,
   coap_tick_t t;
   size_t size;
   const uint8_t *data;
+  time_t new_clock_base = 0;
 
   /* FIXME: re-set my_clock_base to clock_offset if my_clock_base == 0
    * and request is empty. When not empty, set to value in request payload
    * (insist on query ?ticks). Return Created or Ok.
    */
 
-  /* if my_clock_base was deleted, we pretend to have no such resource */
-  coap_pdu_set_code(response, my_clock_base ? COAP_RESPONSE_CODE_CHANGED :
-                    COAP_RESPONSE_CODE_CREATED);
-
-  coap_resource_notify_observers(resource, NULL);
-
   /* coap_get_data() sets size to 0 on error */
   (void)coap_get_data(request, &size, &data);
 
   if (size == 0) {      /* re-init */
-    my_clock_base = clock_offset;
+    new_clock_base = clock_offset;
   } else {
 #define IS_TYPE_SIGNED(a) ((a - 1) < 0)
     time_t z_time_t = 0;
@@ -521,19 +516,18 @@ hnd_put_time(coap_resource_t *resource,
     default:
       break;
     }
-    my_clock_base = 0;
     coap_ticks(&t);
     while (size--) {
-      if (my_clock_base > max_clock_base) {
+      if (*data < '0' || *data > '9' || new_clock_base > max_clock_base) {
         fail = 1;
-      } else {
-        my_clock_base = my_clock_base * 10 + *data++;
+        break;
       }
+      new_clock_base = new_clock_base * 10 + (*data++ - '0');
     }
-    my_clock_base -= t / COAP_TICKS_PER_SECOND;
+    new_clock_base -= t / COAP_TICKS_PER_SECOND;
 
     /* Sanity check input value */
-    if (fail || !gmtime(&my_clock_base)) {
+    if (fail || !gmtime(&new_clock_base)) {
       unsigned char buf[3];
       coap_pdu_set_code(response, COAP_RESPONSE_CODE_BAD_REQUEST);
       coap_add_option(response,
@@ -541,10 +535,17 @@ hnd_put_time(coap_resource_t *resource,
                       coap_encode_var_safe(buf, sizeof(buf),
                                            COAP_MEDIATYPE_TEXT_PLAIN), buf);
       coap_add_data(response, 22, (const uint8_t *)"Invalid set time value");
-      /* re-init as value is bad */
-      my_clock_base = clock_offset;
+      /* leave my_clock_base as it is, as value is bad */
+      return;
     }
   }
+
+  /* if my_clock_base was deleted, we pretend to have no such resource */
+  coap_pdu_set_code(response, my_clock_base ? COAP_RESPONSE_CODE_CHANGED :
+                    COAP_RESPONSE_CODE_CREATED);
+  my_clock_base = new_clock_base;
+
+  coap_resource_notify_observers(resource, NULL);
 }
 
 static void
