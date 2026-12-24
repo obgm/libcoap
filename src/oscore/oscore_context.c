@@ -54,7 +54,9 @@
 
 static int oscore_context_release_recipients(oscore_ctx_t *osc_ctx);
 
+#if COAP_OSCORE_GROUP_SUPPORT
 static coap_str_const_t coap_str_const_sekey = COAP_DEFINE_STR_CONST("SEKey");
+#endif /* COAP_OSCORE_GROUP_SUPPORT */
 static coap_str_const_t coap_str_const_key = COAP_DEFINE_STR_CONST("Key");
 static coap_str_const_t coap_str_const_iv = COAP_DEFINE_STR_CONST("IV");
 static coap_str_const_t coap_str_const_bad = COAP_DEFINE_STR_CONST("BAD");
