@@ -968,10 +968,12 @@ build_and_send_error_pdu(coap_session_t *session,
   unsigned char buf[4];
 
   token = coap_pdu_get_token(rcvd);
+  /* As for coap_new_error_response(), a NON has a mid of its own */
   err_pdu = coap_pdu_init(rcvd->type == COAP_MESSAGE_NON ? COAP_MESSAGE_NON :
                           COAP_MESSAGE_ACK,
                           code,
-                          rcvd->mid,
+                          rcvd->type == COAP_MESSAGE_NON ?
+                          coap_new_message_id_lkd(session) : rcvd->mid,
                           token.length + 2 + 8 +
                           (diagnostic ? strlen(diagnostic) : 0));
   if (!err_pdu)

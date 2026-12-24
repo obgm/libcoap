@@ -3095,14 +3095,20 @@ fail:
 }
 
 static uint8_t t_oscore_sent_code;
+static coap_mid_t t_oscore_sent_mid;
 
 static ssize_t
 t_oscore_record_write(coap_session_t *session COAP_UNUSED,
                       const uint8_t *data, size_t datalen) {
   t_oscore_sent_code = datalen > 1 ? data[1] : 0;
+  t_oscore_sent_mid = datalen > 3 ? (data[2] << 8) | data[3] : COAP_INVALID_MID;
   return (ssize_t)datalen;
 }
 
+/*
+ * The error response for a CON request is an ACK with the mid of the request.
+ * The one for a NON request has the next mid of the server.
+ */
 static void
 t_oscore_short_ciphertext_rollback(void) {
   static const char conf_data[] =
@@ -3154,11 +3160,14 @@ t_oscore_short_ciphertext_rollback(void) {
   recipient->initial_state = 0;
 
   for (payload_len = 1; payload_len <= tag_len; payload_len++) {
+    coap_pdu_type_t type = payload_len % 2 ? COAP_MESSAGE_NON : COAP_MESSAGE_CON;
+
     recipient->last_seq = 10;
     recipient->sliding_window = 5;
     t_oscore_sent_code = 0;
-    incoming_pdu = coap_pdu_init(COAP_MESSAGE_NON, COAP_REQUEST_CODE_POST,
-                                 0, COAP_DEFAULT_MTU);
+    session->tx_mid = 0x1234;
+    incoming_pdu = coap_pdu_init(type, COAP_REQUEST_CODE_POST,
+                                 0x5678, COAP_DEFAULT_MTU);
     FailIf_CU_ASSERT_PTR_NOT_NULL(incoming_pdu);
     /* coap_pdu_init() leaves the token pointer unset */
     result = coap_add_token(incoming_pdu, 0, NULL) &&
@@ -3177,6 +3186,7 @@ t_oscore_short_ciphertext_rollback(void) {
     coap_lock_unlock();
     CU_ASSERT_PTR_NULL(decrypted_pdu);
     CU_ASSERT(t_oscore_sent_code == COAP_RESPONSE_CODE(400));
+    CU_ASSERT(t_oscore_sent_mid == (type == COAP_MESSAGE_NON ? 0x1235 : 0x5678));
     CU_ASSERT(recipient->last_seq == 10);
     CU_ASSERT(recipient->sliding_window == 5);
     if (decrypted_pdu || recipient->last_seq != 10 ||
