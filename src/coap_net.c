@@ -5222,8 +5222,16 @@ coap_dispatch_pdu(coap_context_t *context, coap_session_t *session,
         }
       }
 #endif /* COAP_ASYNC_SUPPORT */
-      /* find message id in sendqueue to stop retransmission and get sent (not empty packet) */
-      coap_remove_from_queue(&context->sendqueue, session, pdu->mid, &pdu->actual_token, &sent);
+      /*
+       * An ACK ends the CON it acknowledges: find its message id in the
+       * sendqueue to stop retransmission and get sent (not empty packet).
+       * A separate (CON or NON) response that happens to reuse the
+       * request's MID goes through the normal response handling after
+       * decryption, so a response that fails to decrypt neither stops the
+       * retransmission nor strands the NSTART slot.
+       */
+      if (pdu->type == COAP_MESSAGE_ACK)
+        coap_remove_from_queue(&context->sendqueue, session, pdu->mid, &pdu->actual_token, &sent);
       /*
        * Free the NSTART slot now, but only flush session->delayqueue after
        * decrypting, so that a request re-sent while decrypting (4.01 + Echo,
@@ -5423,15 +5431,19 @@ coap_dispatch_pdu(coap_context_t *context, coap_session_t *session,
     if (!is_ping_rst && !is_ext_token_rst)
       coap_log_alert("got RST for mid=0x%04x\n", pdu->mid);
 
-    if (session->con_active) {
+    /* find message id in sendqueue to stop retransmission (no token as RST) */
+    coap_remove_from_queue(&context->sendqueue, session, pdu->mid, NULL, &sent);
+
+    /*
+     * Only a CON taken off the sendqueue holds an NSTART slot. A RST for
+     * anything else (e.g. a NON) must not free another request's slot.
+     */
+    if (sent && sent->pdu->type == COAP_MESSAGE_CON && session->con_active) {
       session->con_active--;
       if (session->state == COAP_SESSION_STATE_ESTABLISHED)
         /* Flush out any entries on session->delayqueue */
         coap_session_connected(session);
     }
-
-    /* find message id in sendqueue to stop retransmission (no token as RST) */
-    coap_remove_from_queue(&context->sendqueue, session, pdu->mid, NULL, &sent);
 
     if (sent) {
       if (!is_ping_rst)
