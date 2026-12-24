@@ -82,6 +82,8 @@ coap_proxy_log_entry(coap_session_t *incoming, const coap_pdu_t *pdu,
 
 void
 coap_proxy_del_req(coap_proxy_entry_t *proxy_entry, coap_proxy_req_t *proxy_req) {
+  coap_pdu_type_t type = proxy_req->pdu->type;
+
   coap_proxy_log_entry(proxy_req->incoming, proxy_req->pdu,  proxy_req->token_used, "del");
 
   coap_delete_pdu_lkd(proxy_req->pdu);
@@ -118,6 +120,13 @@ coap_proxy_del_req(coap_proxy_entry_t *proxy_entry, coap_proxy_req_t *proxy_req)
 
   LL_DELETE(proxy_entry->proxy_req, proxy_req);
   coap_free_type(COAP_STRING, proxy_req);
+
+  /* Only CON requests are timed out */
+  if (type == COAP_MESSAGE_CON) {
+    LL_SEARCH_SCALAR(proxy_entry->proxy_req, proxy_req, pdu->type, COAP_MESSAGE_CON);
+    if (!proxy_req)
+      proxy_entry->req_start_ticks = 0;
+  }
 }
 
 static void
