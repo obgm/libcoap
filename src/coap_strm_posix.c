@@ -369,7 +369,7 @@ coap_socket_accept_tcp(coap_socket_t *server,
     }
     return 0;
   }
-  if (new_client->fd >= FD_SETSIZE) {
+  if (!COAP_FD_IS_USABLE(new_client->fd)) {
     coap_closesocket(new_client->fd);
     new_client->fd = COAP_INVALID_SOCKET;
     errno = EMFILE;

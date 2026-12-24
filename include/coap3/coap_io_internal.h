@@ -35,6 +35,16 @@ struct uip_udp_conn;
 extern "C" {
 #endif
 
+/*
+ * select() only supports a fd that is less than FD_SETSIZE.  There is no such
+ * limit for epoll, and on Windows FD_SETSIZE is the number of sockets.
+ */
+#if defined(FD_SETSIZE) && !COAP_EPOLL_SUPPORT && !defined(_WIN32)
+#define COAP_FD_IS_USABLE(fd) ((fd) < (coap_fd_t)FD_SETSIZE)
+#else /* ! FD_SETSIZE || COAP_EPOLL_SUPPORT || _WIN32 */
+#define COAP_FD_IS_USABLE(fd) 1
+#endif /* ! FD_SETSIZE || COAP_EPOLL_SUPPORT || _WIN32 */
+
 struct coap_socket_t {
 #if defined(WITH_LWIP)
   struct pbuf *p;

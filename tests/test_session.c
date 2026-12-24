@@ -1068,6 +1068,91 @@ done:
   coap_free_context(l_ctx);
 }
 
+#if defined(FD_SETSIZE) && !defined(_WIN32)
+#include <sys/resource.h>
+#include <sys/socket.h>
+
+/* Lets the process have descriptors above FD_SETSIZE; old is what to go back to */
+static int
+t_allow_large_fds(struct rlimit *old) {
+  struct rlimit lim;
+
+  if (getrlimit(RLIMIT_NOFILE, old) != 0 ||
+      (old->rlim_max != RLIM_INFINITY && old->rlim_max < (rlim_t)FD_SETSIZE + 16)) {
+    CU_PASS("the process cannot have a descriptor of FD_SETSIZE");
+    return 0;
+  }
+  lim = *old;
+  lim.rlim_cur = (rlim_t)FD_SETSIZE + 16;
+  CU_ASSERT_EQUAL(setrlimit(RLIMIT_NOFILE, &lim), 0);
+  return 1;
+}
+
+/* Takes every descriptor below FD_SETSIZE: the next socket gets one above */
+static int
+t_take_small_fds(int *filler) {
+  int n = 0, fd = -1;
+
+  while (n < FD_SETSIZE && (fd = dup(0)) >= 0 && fd < FD_SETSIZE - 1)
+    filler[n++] = fd;
+  if (fd >= 0 && n < FD_SETSIZE)
+    filler[n++] = fd;
+  CU_ASSERT_EQUAL(fd, FD_SETSIZE - 1);
+  return n;
+}
+
+#if !COAP_DISABLE_TCP
+#define HAVE_FD_SETSIZE_ACCEPT_TEST 1
+
+/*
+ * An accepted connection with a descriptor above FD_SETSIZE is closed if
+ * libcoap waits with select(), and taken if it waits with epoll.
+ */
+static void
+t_session_fd_setsize_accept(void) {
+  coap_context_t *a_ctx;
+  coap_endpoint_t *ep;
+  coap_address_t addr;
+  struct rlimit old;
+  int filler[FD_SETSIZE];
+  int n, peer;
+
+  if (!t_allow_large_fds(&old))
+    return;
+  coap_address_init(&addr);
+  addr.size = sizeof(struct sockaddr_in6);
+  addr.addr.sin6.sin6_family = AF_INET6;
+  addr.addr.sin6.sin6_addr = in6addr_loopback;
+  addr.addr.sin6.sin6_port = htons(20042);
+
+  a_ctx = coap_new_context(NULL);
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(a_ctx);
+  ep = coap_new_endpoint(a_ctx, &addr, COAP_PROTO_TCP);
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(ep);
+  peer = socket(AF_INET6, SOCK_STREAM, 0);
+  CU_ASSERT(peer >= 0);
+  if (peer >= 0)
+    CU_ASSERT_EQUAL(connect(peer, &addr.addr.sa, sizeof(struct sockaddr_in6)), 0);
+
+  n = t_take_small_fds(filler);
+  CU_ASSERT(coap_io_process(a_ctx, 50) >= 0);
+#if COAP_EPOLL_SUPPORT
+  CU_ASSERT_PTR_NOT_NULL(ep->sessions);
+  if (ep->sessions)
+    CU_ASSERT(ep->sessions->sock.fd >= FD_SETSIZE);
+#else /* ! COAP_EPOLL_SUPPORT */
+  CU_ASSERT_PTR_NULL(ep->sessions);
+#endif /* ! COAP_EPOLL_SUPPORT */
+  while (n > 0)
+    close(filler[--n]);
+  if (peer >= 0)
+    close(peer);
+  coap_free_context(a_ctx);
+  setrlimit(RLIMIT_NOFILE, &old);
+}
+#endif /* !COAP_DISABLE_TCP */
+#endif /* FD_SETSIZE && !_WIN32 */
+
 static int
 t_idle_session_check(coap_tick_t last_rx_tx, coap_tick_t now, unsigned int *wait_ms) {
   coap_context_t *l_ctx;
@@ -2505,6 +2590,9 @@ t_init_session_tests(void) {
   SESSION_TEST(suite, t_session_notify_block_wait_wrap);
   SESSION_TEST(suite, t_session_cid_new_address);
   SESSION_TEST(suite, t_session_idle_timeout_wrap);
+#ifdef HAVE_FD_SETSIZE_ACCEPT_TEST
+  SESSION_TEST(suite, t_session_fd_setsize_accept);
+#endif /* HAVE_FD_SETSIZE_ACCEPT_TEST */
   SESSION_TEST(suite, t_session_keepalive_wrap);
   SESSION_TEST(suite, t_session_partial_wrap);
 #endif /* COAP_SERVER_SUPPORT */
