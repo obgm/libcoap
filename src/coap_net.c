@@ -2483,13 +2483,10 @@ coap_send_internal(coap_session_t *session, coap_pdu_t *pdu, coap_pdu_t *request
 #if COAP_SERVER_SUPPORT
   if (session->last_resp_pdu != pdu &&
       request_pdu && COAP_PROTO_NOT_RELIABLE(session->proto) &&
-      COAP_PDU_IS_REQUEST(request_pdu) && (pdu->type == COAP_MESSAGE_ACK ||
-                                           pdu->type == COAP_MESSAGE_NON)) {
+      COAP_PDU_IS_REQUEST(request_pdu) && pdu->type == COAP_MESSAGE_ACK) {
     coap_delete_pdu_lkd(session->last_resp_pdu);
     session->last_resp_pdu = pdu;
     coap_pdu_reference_lkd(session->last_resp_pdu);
-    if (pdu->type == COAP_MESSAGE_NON)
-      session->last_req_mid_non = request_pdu->mid;
   }
 #endif /* COAP_SERVER_SUPPORT */
 
@@ -5694,9 +5691,16 @@ coap_dispatch_pdu(coap_context_t *context, coap_session_t *session,
 
 #if COAP_SERVER_SUPPORT
   /* See if this a repeat request */
-  if (COAP_PDU_IS_REQUEST(pdu) && session->last_resp_pdu &&
-      pdu->mid == (pdu->type == COAP_MESSAGE_NON ? session->last_req_mid_non :
-                   session->last_resp_pdu->mid)) {
+  if (COAP_PDU_IS_REQUEST(pdu) && pdu->type == COAP_MESSAGE_NON) {
+    if (pdu->mid == session->last_req_mid_non) {
+      /* https://rfc-editor.org/rfc/rfc7252#section-4.5 */
+      coap_log_debug("Duplicate NON request ignored\n");
+      goto finish;
+    }
+    session->last_req_mid_non = pdu->mid;
+  }
+  if (COAP_PDU_IS_REQUEST(pdu) && pdu->type == COAP_MESSAGE_CON &&
+      session->last_resp_pdu && pdu->mid == session->last_resp_pdu->mid) {
 #if COAP_OSCORE_SUPPORT
     uint8_t oscore_encryption = session->oscore_encryption;
 
