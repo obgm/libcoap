@@ -316,7 +316,26 @@ struct coap_session_t {
   coap_str_const_t *last_data_write; /**< Last sent data to check against ICMP
                                           responses */
 #endif /* HAVE_LINUX_ERRQUEUE_H */
+#if COAP_AF_NO_SOCKET_SUPPORT
+  const uint8_t *ns_rx_data;      /**< Bytes passed to coap_no_socket_received()
+                                       not yet read (AF_NO_SOCKET stream) */
+  size_t ns_rx_len;               /**< Length of ns_rx_data */
+  uint8_t *ns_rx_buf;             /**< Received bytes kept while the session
+                                       was in use, read when it no longer is */
+  size_t ns_rx_buf_len;           /**< Length of ns_rx_buf in use */
+  size_t ns_rx_buf_size;          /**< Allocated size of ns_rx_buf */
+  uint8_t ns_in_write;            /**< Set while the application's write
+                                       handler runs */
+#endif /* COAP_AF_NO_SOCKET_SUPPORT */
 };
+
+#if COAP_AF_NO_SOCKET_SUPPORT
+/** Set if the session's bytes are carried by the application (AF_NO_SOCKET) */
+#define COAP_SESSION_IS_NO_SOCKET(s) \
+  ((s)->addr_info.remote.addr.sa.sa_family == AF_NO_SOCKET)
+#else /* ! COAP_AF_NO_SOCKET_SUPPORT */
+#define COAP_SESSION_IS_NO_SOCKET(s) 0
+#endif /* ! COAP_AF_NO_SOCKET_SUPPORT */
 
 #if COAP_SERVER_SUPPORT
 /**
@@ -872,6 +891,31 @@ void coap_session_free(coap_session_t *session);
 void coap_session_mfree(coap_session_t *session);
 
 void coap_read_session(coap_context_t *ctx, coap_session_t *session, coap_tick_t now);
+
+#if COAP_AF_NO_SOCKET_SUPPORT && !COAP_DISABLE_TCP
+/**
+ * Reads the bytes kept for each AF_NO_SOCKET stream session of @p ctx that
+ * were passed to coap_no_socket_received() while the session was in use.
+ *
+ * Note: This function must be called in the locked state.
+ *
+ * @param ctx The CoAP context.
+ *
+ * @return @c 1 if a session still keeps bytes (it is still in use), else
+ *         @c 0.
+ */
+int coap_no_socket_drain(coap_context_t *ctx);
+
+/**
+ * Called by the outermost coap_session_unhold_lkd() of an AF_NO_SOCKET
+ * session that kept bytes while it was in use, to read them.
+ *
+ * Note: This function must be called in the locked state.
+ *
+ * @param session The session, still held.
+ */
+void coap_no_socket_unhold_read(coap_session_t *session);
+#endif /* COAP_AF_NO_SOCKET_SUPPORT && !COAP_DISABLE_TCP */
 
 void coap_connect_session(coap_session_t *session, coap_tick_t now);
 

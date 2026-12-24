@@ -152,6 +152,11 @@ coap_address_equals(const coap_address_t *a, const coap_address_t *b) {
     return memcmp(&a->addr.cun.sun_path, &b->addr.cun.sun_path,
                   sizeof(a->addr.cun.sun_path)) == 0;
 #endif /* COAP_AF_UNIX_SUPPORT */
+#if COAP_AF_NO_SOCKET_SUPPORT
+  case AF_NO_SOCKET:
+    return memcmp(a->addr.ns.ns_id, b->addr.ns.ns_id,
+                  sizeof(a->addr.ns.ns_id)) == 0;
+#endif /* COAP_AF_NO_SOCKET_SUPPORT */
   default: /* fall through and signal error */
     ;
   }
@@ -471,6 +476,46 @@ coap_address_set_llc(coap_address_t *addr,
 
   return 0;
 #endif /* ! COAP_AF_LLC_SUPPORT */
+}
+
+int
+coap_address_set_no_socket(coap_address_t *addr, coap_no_socket_id_t ns_id) {
+#if COAP_AF_NO_SOCKET_SUPPORT
+  coap_address_init(addr);
+  addr->size = sizeof(addr->addr.ns);
+  /* Set through sa, as some platforms have sa_len ahead of sa_family */
+  addr->addr.sa.sa_family = AF_NO_SOCKET;
+  /* The pointer itself, see struct coap_sockaddr_no_socket */
+  memcpy(addr->addr.ns.ns_id, &ns_id, sizeof(addr->addr.ns.ns_id));
+  return 1;
+#else /* ! COAP_AF_NO_SOCKET_SUPPORT */
+  (void)addr;
+  (void)ns_id;
+  return 0;
+#endif /* ! COAP_AF_NO_SOCKET_SUPPORT */
+}
+
+coap_no_socket_id_t
+coap_address_get_no_socket_id(const coap_address_t *addr) {
+  coap_no_socket_id_t ns_id = NULL;
+
+#if COAP_AF_NO_SOCKET_SUPPORT
+  if (coap_is_af_no_socket(addr))
+    memcpy(&ns_id, addr->addr.ns.ns_id, sizeof(ns_id));
+#else /* ! COAP_AF_NO_SOCKET_SUPPORT */
+  (void)addr;
+#endif /* ! COAP_AF_NO_SOCKET_SUPPORT */
+  return ns_id;
+}
+
+int
+coap_is_af_no_socket(const coap_address_t *a) {
+#if COAP_AF_NO_SOCKET_SUPPORT
+  return a && a->addr.sa.sa_family == AF_NO_SOCKET;
+#else /* ! COAP_AF_NO_SOCKET_SUPPORT */
+  (void)a;
+  return 0;
+#endif /* ! COAP_AF_NO_SOCKET_SUPPORT */
 }
 
 static void
@@ -797,6 +842,37 @@ coap_resolve_address_info_lkd(const coap_str_const_t *address,
     return info;
   }
 #endif /* COAP_AF_LLC_SUPPORT */
+#if COAP_AF_NO_SOCKET_SUPPORT
+  if (address && coap_host_is_no_socket(address)) {
+    coap_no_socket_id_t ns_id;
+
+    if (!coap_no_socket_ops.create) {
+      coap_log_warn("%%no_sockets: no create handler set by coap_set_no_socket_ops()\n");
+      return NULL;
+    }
+    /* As for AF_UNIX, there is one entry, for the first scheme defined */
+    for (scheme = 0; scheme < COAP_URI_SCHEME_LAST; scheme++) {
+      if (scheme_hint_bits & (1 << scheme)) {
+        break;
+      }
+    }
+    if (scheme == COAP_URI_SCHEME_LAST) {
+      return NULL;
+    }
+    info = get_coap_addr_info(scheme);
+    if (info == NULL) {
+      return NULL;
+    }
+
+    coap_lock_callback_ret(ns_id, coap_no_socket_ops.create(scheme, type));
+    if (ns_id == NULL) {
+      coap_free_type(COAP_STRING, info);
+      return NULL;
+    }
+    coap_address_set_no_socket(&info->addr, ns_id);
+    return info;
+  }
+#endif /* COAP_AF_NO_SOCKET_SUPPORT */
 
   memset(addrstr, 0, sizeof(addrstr));
   if (address && address->length) {

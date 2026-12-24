@@ -36,6 +36,7 @@ TXT3 = coap_address.txt \
 	coap_locking.txt \
 	coap_logging.txt \
 	coap_lwip.txt \
+	coap_no_socket.txt \
 	coap_observe.txt \
 	coap_oscore.txt \
 	coap_pdu_access.txt \
@@ -116,9 +117,13 @@ install-man: install-man3 install-man5 install-man7
 	@echo ".so man3/coap_address.3" > coap_sockaddr_un.3
 	@echo ".so man3/coap_address.3" > coap_address_set_unix_domain.3
 	@echo ".so man3/coap_address.3" > coap_host_is_unix_domain.3
+	@echo ".so man3/coap_address.3" > coap_host_is_no_socket.3
 	@echo ".so man3/coap_address.3" > coap_is_bcast.3
 	@echo ".so man3/coap_address.3" > coap_is_mcast.3
 	@echo ".so man3/coap_address.3" > coap_is_af_unix.3
+	@echo ".so man3/coap_address.3" > coap_address_set_no_socket.3
+	@echo ".so man3/coap_address.3" > coap_address_get_no_socket_id.3
+	@echo ".so man3/coap_address.3" > coap_is_af_no_socket.3
 	@echo ".so man3/coap_endpoint_server.3" > coap_endpoint_join_mcast_group_intf.3
 	@echo ".so man3/coap_block.3" > coap_block_build_body.3
 	@echo ".so man3/coap_block.3" > coap_q_block_is_supported.3
@@ -258,6 +263,7 @@ install-man: install-man3 install-man5 install-man7
 	@echo ".so man3/coap_string.3" > coap_string_equal.3
 	@echo ".so man3/coap_string.3" > coap_binary_equal.3
 	@echo ".so man3/coap_string.3" > COAP_DEFINE_STR_CONST.3
+	@echo ".so man3/coap_supported.3" > coap_dtls_pkcs11_is_supported.3
 	@echo ".so man3/coap_supported.3" > coap_dtls_rpk_is_supported.3
 	@echo ".so man3/coap_supported.3" > coap_epoll_is_supported.3
 	@echo ".so man3/coap_supported.3" > coap_ipv4_is_supported.3

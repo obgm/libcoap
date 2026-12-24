@@ -809,6 +809,47 @@ void coap_io_do_epoll_lkd(coap_context_t *ctx, struct epoll_event *events,
                           size_t nevents);
 
 /**
+ * Passes what the application received on an AF_NO_SOCKET link to libcoap.
+ * See coap_no_socket_received().
+ *
+ * Note: This function must be called in the locked state.
+ *
+ * @param context   The CoAP context.
+ * @param addr_info The addresses of the link, as for coap_no_socket_received().
+ * @param data      The received bytes.
+ * @param datalen   The number of bytes in @p data.
+ *
+ * @return @c 1 if the bytes were taken, else @c 0.
+ */
+int coap_no_socket_received_lkd(coap_context_t *context,
+                                coap_addr_tuple_t *addr_info,
+                                const uint8_t *data, size_t datalen);
+
+/**
+ * Tells libcoap that an AF_NO_SOCKET link can take more bytes, or is open.
+ * See coap_no_socket_writable().
+ *
+ * Note: This function must be called in the locked state.
+ *
+ * @param context   The CoAP context.
+ * @param addr_info The addresses of the link, as for coap_no_socket_received().
+ */
+void coap_no_socket_writable_lkd(coap_context_t *context,
+                                 coap_addr_tuple_t *addr_info);
+
+/**
+ * Tells libcoap that an AF_NO_SOCKET link has gone. See
+ * coap_no_socket_closed().
+ *
+ * Note: This function must be called in the locked state.
+ *
+ * @param context   The CoAP context.
+ * @param addr_info The addresses of the link, as for coap_no_socket_received().
+ */
+void coap_no_socket_closed_lkd(coap_context_t *context,
+                               coap_addr_tuple_t *addr_info);
+
+/**
  * Check to see if there is any i/o pending for the @p context.
  *
  * This includes Observe active (client) and partial large block transfers.
@@ -1143,6 +1184,11 @@ void coap_reset_doing_first(coap_session_t *session);
 
 extern volatile int coap_started;
 extern uint8_t coap_unique_id[8];
+
+#if COAP_AF_NO_SOCKET_SUPPORT
+extern coap_no_socket_ops_t coap_no_socket_ops; /**< Application's AF_NO_SOCKET
+                                                     handlers */
+#endif /* COAP_AF_NO_SOCKET_SUPPORT */
 
 #ifdef __cplusplus
 }

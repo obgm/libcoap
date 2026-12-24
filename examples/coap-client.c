@@ -50,9 +50,18 @@ strndup(const char *s1, size_t n) {
 #include <syslog.h>
 #endif
 
-#include <coap3/coap.h>
 #include <coap3/coap_defines.h>
+#include <coap3/coap.h>
 #include <assert.h>
+
+/* The %no_sockets example uses a thread, which wakes the main one with epoll */
+#if COAP_AF_NO_SOCKET_SUPPORT && COAP_THREAD_SAFE && COAP_EPOLL_SUPPORT
+#define CLIENT_NO_SOCKET 1
+#include <poll.h>
+#include <pthread.h>
+#else /* ! COAP_AF_NO_SOCKET_SUPPORT || ! COAP_THREAD_SAFE || ! COAP_EPOLL_SUPPORT */
+#define CLIENT_NO_SOCKET 0
+#endif /* ! COAP_AF_NO_SOCKET_SUPPORT || ! COAP_THREAD_SAFE || ! COAP_EPOLL_SUPPORT */
 
 #define MAX_USER 128 /* Maximum length of a user name (i.e., PSK
                       * identity) in bytes. */
@@ -308,6 +317,221 @@ get_file_block(coap_session_t *session, size_t max, size_t offset,
 
   return 1;
 }
+
+#if CLIENT_NO_SOCKET
+/*
+ * An example of an application that carries the bytes itself (see
+ * coap_no_socket(3)), used for the host %no_sockets, as in
+ * coap://%no_sockets/time.
+ *
+ * The link is a socket that libcoap knows nothing of, to 127.0.0.1 and the
+ * default port of the scheme (any port in the URI is not used). A thread waits
+ * on it and passes what it receives to libcoap, which wakes the main thread in
+ * coap_io_process() through epoll.
+ */
+typedef struct {
+  coap_proto_t proto;     /* COAP_PROTO_UDP for datagrams, else a stream */
+  uint16_t port;
+  coap_context_t *ctx;
+  int fd;                 /* closed by coap_no_socket_stop() */
+  int created;
+  int started;            /* thread_id is running, or is to be joined */
+  pthread_t thread_id;
+  pthread_mutex_t lock;   /* for what follows */
+  int closing;
+  int want_write;
+} coap_no_socket_pseudo_t;
+
+/* There is only the one session, and so only the one link */
+static coap_no_socket_pseudo_t no_socket_pseudo = {
+  .fd = -1, .lock = PTHREAD_MUTEX_INITIALIZER
+};
+
+static void *
+coap_no_socket_read_thread(void *arg) {
+  coap_no_socket_pseudo_t *pseudo = arg;
+  coap_addr_tuple_t addr_info;
+  uint8_t data[65535];
+
+  coap_address_set_no_socket(&addr_info.local, NULL);
+  coap_address_set_no_socket(&addr_info.remote, pseudo);
+  coap_log_debug("coap_no_socket_read_thread: Start\n");
+  while (1) {
+    struct pollfd pfd;
+    int closing;
+    int want_write;
+    ssize_t len;
+
+    pthread_mutex_lock(&pseudo->lock);
+    closing = pseudo->closing;
+    want_write = pseudo->want_write;
+    pthread_mutex_unlock(&pseudo->lock);
+    if (closing)
+      break;
+
+    pfd.fd = pseudo->fd;
+    pfd.events = want_write ? POLLIN | POLLOUT : POLLIN;
+    /* The timeout is to notice a change of closing or want_write */
+    if (poll(&pfd, 1, 100) <= 0)
+      continue;
+
+    if (pfd.revents & POLLOUT) {
+      pthread_mutex_lock(&pseudo->lock);
+      pseudo->want_write = 0;
+      pthread_mutex_unlock(&pseudo->lock);
+      coap_no_socket_writable(pseudo->ctx, &addr_info);
+    }
+    if (!(pfd.revents & ~POLLOUT))
+      continue;
+
+    len = recv(pseudo->fd, data, sizeof(data), MSG_DONTWAIT);
+    if (len > 0) {
+      coap_no_socket_received(pseudo->ctx, &addr_info, data, (size_t)len);
+    } else if (len < 0 ? (errno != EINTR && errno != EAGAIN) :
+               pseudo->proto != COAP_PROTO_UDP) {
+      /* Failed, or closed by the peer. If closed here, this does nothing */
+      coap_log_debug("coap_no_socket_read_thread: %s\n",
+                     len < 0 ? strerror(errno) : "closed by peer");
+      coap_no_socket_closed(pseudo->ctx, &addr_info);
+      break;
+    }
+  }
+  coap_log_debug("coap_no_socket_read_thread: Exit\n");
+  return NULL;
+}
+
+/* The link is not opened until libcoap calls coap_no_socket_establish() */
+static coap_no_socket_id_t
+coap_no_socket_create(coap_uri_scheme_t scheme, coap_resolve_type_t type) {
+  coap_no_socket_pseudo_t *pseudo = &no_socket_pseudo;
+
+  if (type != COAP_RESOLVE_TYPE_REMOTE || pseudo->created)
+    return NULL;
+
+  switch (scheme) {
+  case COAP_URI_SCHEME_COAP:
+    pseudo->proto = COAP_PROTO_UDP;
+    pseudo->port = COAP_DEFAULT_PORT;
+    break;
+  case COAP_URI_SCHEME_COAPS:
+    pseudo->proto = COAP_PROTO_UDP;
+    pseudo->port = COAPS_DEFAULT_PORT;
+    break;
+  case COAP_URI_SCHEME_COAP_TCP:
+    pseudo->proto = COAP_PROTO_TCP;
+    pseudo->port = COAP_DEFAULT_PORT;
+    break;
+  case COAP_URI_SCHEME_COAPS_TCP:
+    pseudo->proto = COAP_PROTO_TCP;
+    pseudo->port = COAPS_DEFAULT_PORT;
+    break;
+  case COAP_URI_SCHEME_HTTP:
+  case COAP_URI_SCHEME_COAP_WS:
+    pseudo->proto = COAP_PROTO_TCP;
+    pseudo->port = 80;
+    break;
+  case COAP_URI_SCHEME_HTTPS:
+  case COAP_URI_SCHEME_COAPS_WS:
+    pseudo->proto = COAP_PROTO_TCP;
+    pseudo->port = 443;
+    break;
+  case COAP_URI_SCHEME_LAST:
+  default:
+    return NULL;
+  }
+  pseudo->created = 1;
+  return pseudo;
+}
+
+static int
+coap_no_socket_establish(coap_session_t *session, coap_no_socket_id_t ns_id) {
+  coap_no_socket_pseudo_t *pseudo = ns_id;
+  struct sockaddr_in addr;
+
+  /*
+   * Not opened again for a reconnect, as the thread of the failed link cannot
+   * be waited for here: it may itself be waiting for the libcoap lock.
+   */
+  if (pseudo->started)
+    return -1;
+
+  pseudo->fd = socket(AF_INET,
+                      pseudo->proto == COAP_PROTO_UDP ? SOCK_DGRAM : SOCK_STREAM, 0);
+  if (pseudo->fd == -1)
+    return -1;
+
+  memset(&addr, 0, sizeof(addr));
+  addr.sin_family = AF_INET;
+  addr.sin_port = htons(pseudo->port);
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  pseudo->ctx = coap_session_get_context(session);
+  if (connect(pseudo->fd, (struct sockaddr *)&addr, sizeof(addr)) == -1 ||
+      pthread_create(&pseudo->thread_id, NULL, coap_no_socket_read_thread, pseudo) != 0) {
+    coap_log_warn("coap_no_socket_establish: cannot open link\n");
+    close(pseudo->fd);
+    pseudo->fd = -1;
+    return -1;
+  }
+  pseudo->started = 1;
+  return 1;
+}
+
+static ssize_t
+coap_no_socket_write(coap_session_t *session COAP_UNUSED,
+                     coap_no_socket_id_t ns_id, const uint8_t *data,
+                     size_t datalen) {
+  coap_no_socket_pseudo_t *pseudo = ns_id;
+  ssize_t ret = send(pseudo->fd, data, datalen, MSG_DONTWAIT);
+
+  if (ret == -1 && (errno == EAGAIN || errno == EINTR))
+    ret = 0;
+  if (ret >= 0 && (size_t)ret < datalen) {
+    /* The thread calls coap_no_socket_writable() when there is room */
+    pthread_mutex_lock(&pseudo->lock);
+    pseudo->want_write = 1;
+    pthread_mutex_unlock(&pseudo->lock);
+  }
+  return ret;
+}
+
+/*
+ * Called with the libcoap lock held, perhaps by the thread itself, so the
+ * thread is only told to stop: coap_no_socket_stop() waits for it.
+ */
+static int
+coap_no_socket_close(coap_session_t *session COAP_UNUSED,
+                     coap_no_socket_id_t ns_id) {
+  coap_no_socket_pseudo_t *pseudo = ns_id;
+
+  pthread_mutex_lock(&pseudo->lock);
+  pseudo->closing = 1;
+  pthread_mutex_unlock(&pseudo->lock);
+  shutdown(pseudo->fd, SHUT_RDWR);
+  return 1;
+}
+
+/* To be called before the context, which the thread uses, is freed */
+static void
+coap_no_socket_stop(void) {
+  coap_no_socket_pseudo_t *pseudo = &no_socket_pseudo;
+
+  if (!pseudo->started)
+    return;
+  pthread_mutex_lock(&pseudo->lock);
+  pseudo->closing = 1;
+  pthread_mutex_unlock(&pseudo->lock);
+  pthread_join(pseudo->thread_id, NULL);
+  close(pseudo->fd);
+  pseudo->fd = -1;
+}
+
+static const coap_no_socket_ops_t client_no_socket_ops = {
+  coap_no_socket_create,
+  coap_no_socket_establish,
+  coap_no_socket_write,
+  coap_no_socket_close
+};
+#endif /* CLIENT_NO_SOCKET */
 
 static coap_pdu_t *
 coap_new_request(coap_context_t *ctx,
@@ -2283,6 +2507,10 @@ main(int argc, char **argv) {
     scheme = proxy_scheme_option ? proxy.scheme : uri.scheme;
   }
 
+#if CLIENT_NO_SOCKET
+  coap_set_no_socket_ops(&client_no_socket_ops);
+#endif /* CLIENT_NO_SOCKET */
+
   /* resolve destination address where data should be sent */
   info_list = coap_resolve_address_info(&server, port, port, port, port,
                                         0,
@@ -2582,6 +2810,9 @@ finish:
 
   /* Clean up library usage */
   coap_session_release(session);
+#if CLIENT_NO_SOCKET
+  coap_no_socket_stop();
+#endif /* CLIENT_NO_SOCKET */
   coap_free_context(ctx);
 
   /* Clean up local usage */

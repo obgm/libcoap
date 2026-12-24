@@ -125,6 +125,7 @@ const char *pointer_list[] = {
   "coap_endpoint_t ",
   "coap_context_t ",
   "coap_fixed_point_t ",
+  "coap_no_socket_id_t ",
   "coap_oscore_conf_t ",
   "coap_oscore_rcp_conf_t ",
   "coap_oscore_snd_conf_t ",

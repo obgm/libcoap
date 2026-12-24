@@ -247,6 +247,10 @@ option(
   "enable building with Unix socket support"
   ON)
 option(
+  ENABLE_AF_NO_SOCKET
+  "enable building with support for AF_NO_SOCKET (application carried) sessions"
+  ON)
+option(
   ENABLE_WS
   "enable building with WebSockets support"
   ON)
@@ -517,6 +521,13 @@ else()
   message(STATUS "compiling without Unix socket support")
 endif()
 
+if(${ENABLE_AF_NO_SOCKET})
+  set(COAP_AF_NO_SOCKET_SUPPORT "1")
+  message(STATUS "compiling with AF_NO_SOCKET support")
+else()
+  message(STATUS "compiling without AF_NO_SOCKET support")
+endif()
+
 if(${ENABLE_Q_BLOCK})
   set(COAP_Q_BLOCK_SUPPORT "1")
   message(STATUS "compiling with Q-Block (RFC9177) support")
@@ -783,6 +794,7 @@ if(LINUX)
 message(STATUS "ENABLE_AF_LLC:...................${ENABLE_AF_LLC}")
 endif()
 message(STATUS "ENABLE_AF_UNIX:..................${ENABLE_AF_UNIX}")
+message(STATUS "ENABLE_AF_NO_SOCKET:.............${ENABLE_AF_NO_SOCKET}")
 message(STATUS "ENABLE_WEBSOCKETS:...............${ENABLE_WS}")
 message(STATUS "ENABLE_Q_BLOCK:..................${ENABLE_Q_BLOCK}")
 message(STATUS "ENABLE_CLIENT_MODE:..............${ENABLE_CLIENT_MODE}")
@@ -1009,6 +1021,8 @@ if(ENABLE_TESTS)
     ${CMAKE_CURRENT_LIST_DIR}/tests/test_block.h
     ${CMAKE_CURRENT_LIST_DIR}/tests/test_error_response.c
     ${CMAKE_CURRENT_LIST_DIR}/tests/test_error_response.h
+    ${CMAKE_CURRENT_LIST_DIR}/tests/test_no_socket.c
+    ${CMAKE_CURRENT_LIST_DIR}/tests/test_no_socket.h
     ${CMAKE_CURRENT_LIST_DIR}/tests/test_options.c
     ${CMAKE_CURRENT_LIST_DIR}/tests/test_options.h
     ${CMAKE_CURRENT_LIST_DIR}/tests/test_oscore.c

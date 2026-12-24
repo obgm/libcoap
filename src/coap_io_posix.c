@@ -68,7 +68,8 @@ coap_epoll_ctl_add(coap_socket_t *sock,
   (void)func;
 #endif
 
-  if (sock == NULL)
+  /* No socket (AF_NO_SOCKET), so nothing to wait on */
+  if (sock == NULL || sock->fd == COAP_INVALID_SOCKET)
     return;
 
 #if COAP_SERVER_SUPPORT
@@ -105,7 +106,8 @@ coap_epoll_ctl_mod(coap_socket_t *sock,
   (void)func;
 #endif
 
-  if (sock == NULL)
+  /* No socket (AF_NO_SOCKET), so nothing to wait on */
+  if (sock == NULL || sock->fd == COAP_INVALID_SOCKET)
     return;
 
 #if COAP_SERVER_SUPPORT
@@ -183,7 +185,8 @@ coap_io_prepare_fds(coap_context_t *ctx,
     }
     SESSIONS_ITER(ep->sessions, s, stmp) {
       if (s->sock.flags & (COAP_SOCKET_WANT_READ|COAP_SOCKET_WANT_WRITE)) {
-        if (ctx->num_sockets < max_sockets && !(s->sock.flags & COAP_SOCKET_SLAVE))
+        if (ctx->num_sockets < max_sockets && !(s->sock.flags & COAP_SOCKET_SLAVE) &&
+            !COAP_SESSION_IS_NO_SOCKET(s))
           ctx->sockets[ctx->num_sockets++] = &s->sock;
       }
     }
@@ -194,7 +197,8 @@ coap_io_prepare_fds(coap_context_t *ctx,
     if (s->sock.flags & (COAP_SOCKET_WANT_READ |
                          COAP_SOCKET_WANT_WRITE |
                          COAP_SOCKET_WANT_CONNECT)) {
-      if (ctx->num_sockets < max_sockets && !(s->sock.flags & COAP_SOCKET_SLAVE))
+      if (ctx->num_sockets < max_sockets && !(s->sock.flags & COAP_SOCKET_SLAVE) &&
+          !COAP_SESSION_IS_NO_SOCKET(s))
         ctx->sockets[ctx->num_sockets++] = &s->sock;
     }
   }
