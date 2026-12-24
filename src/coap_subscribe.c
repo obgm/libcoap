@@ -74,6 +74,35 @@ coap_persist_observe_add(coap_context_t *context,
   return subs;
 }
 
+#if COAP_OSCORE_SUPPORT
+static int
+read_cbor_opt_bstr(const uint8_t **buf,
+                   size_t *buf_len,
+                   coap_bin_const_t *out,
+                   int *have_out) {
+  uint8_t elem = oscore_cbor_get_next_element(buf, buf_len);
+  uint8_t simple = 0;
+
+  if (elem == CBOR_BYTE_STRING) {
+    if (oscore_cbor_get_length_checked(buf, buf_len, &out->length) != 0 ||
+        out->length > *buf_len)
+      return 0;
+    out->s = *buf;
+    *buf += out->length;
+    *buf_len -= out->length;
+    *have_out = 1;
+    return 1;
+  }
+  if (elem == CBOR_SIMPLE_VALUE &&
+      oscore_cbor_get_simple_value(buf, buf_len, &simple) == 0 &&
+      simple == CBOR_NULL) {
+    *have_out = 0;
+    return 1;
+  }
+  return 0;
+}
+#endif /* COAP_OSCORE_SUPPORT */
+
 coap_subscription_t *
 coap_persist_observe_add_lkd(coap_context_t *context,
                              coap_proto_t e_proto,
@@ -216,7 +245,7 @@ coap_persist_observe_add_lkd(coap_context_t *context,
     oscore_ctx_t *osc_ctx;
     const uint8_t *info_buf = oscore_info->s;
     size_t info_buf_len = oscore_info->length;
-    size_t ret = 0;
+    size_t arr_len;
     coap_bin_const_t oscore_key_id;
     coap_bin_const_t partial_iv;
     coap_bin_const_t aad;
@@ -227,89 +256,26 @@ coap_persist_observe_add_lkd(coap_context_t *context,
     int have_id_context = 0;
     int have_nonce = 0;
 
-    ret = oscore_cbor_get_next_element(&info_buf, &info_buf_len);
-    if (ret != CBOR_ARRAY)
-      goto oscore_fail;
-    if (oscore_cbor_get_element_size(&info_buf, &info_buf_len) != 5)
+    if (oscore_cbor_get_next_element(&info_buf, &info_buf_len) != CBOR_ARRAY ||
+        oscore_cbor_get_length_checked(&info_buf, &info_buf_len, &arr_len) != 0 ||
+        arr_len != 5)
       goto oscore_fail;
 
     /* recipient_id */
-    ret = oscore_cbor_get_next_element(&info_buf, &info_buf_len);
-    if (ret != CBOR_BYTE_STRING)
-      goto oscore_fail;
-    oscore_key_id.length = oscore_cbor_get_element_size(&info_buf,
-                                                        &info_buf_len);
-    if (oscore_key_id.length > info_buf_len)
+    if (oscore_cbor_get_next_element(&info_buf, &info_buf_len) != CBOR_BYTE_STRING ||
+        oscore_cbor_get_length_checked(&info_buf, &info_buf_len,
+                                       &oscore_key_id.length) != 0 ||
+        oscore_key_id.length > info_buf_len)
       goto oscore_fail;
     oscore_key_id.s = info_buf;
     info_buf += oscore_key_id.length;
     info_buf_len -= oscore_key_id.length;
 
-    /* id_context */
-    ret = oscore_cbor_get_next_element(&info_buf, &info_buf_len);
-    if (ret == CBOR_BYTE_STRING) {
-      id_context.length = oscore_cbor_get_element_size(&info_buf,
-                                                       &info_buf_len);
-      if (id_context.length > info_buf_len)
-        goto oscore_fail;
-      id_context.s = info_buf;
-      info_buf += id_context.length;
-      info_buf_len -= id_context.length;
-      have_id_context = 1;
-    } else if (ret == CBOR_SIMPLE_VALUE &&
-               oscore_cbor_get_element_size(&info_buf,
-                                            &info_buf_len) == CBOR_NULL) {
-    } else
-      goto oscore_fail;
-
-    /* aad */
-    ret = oscore_cbor_get_next_element(&info_buf, &info_buf_len);
-    if (ret == CBOR_BYTE_STRING) {
-      aad.length = oscore_cbor_get_element_size(&info_buf, &info_buf_len);
-      if (aad.length > info_buf_len)
-        goto oscore_fail;
-      aad.s = info_buf;
-      info_buf += aad.length;
-      info_buf_len -= aad.length;
-      have_aad = 1;
-    } else if (ret == CBOR_SIMPLE_VALUE &&
-               oscore_cbor_get_element_size(&info_buf,
-                                            &info_buf_len) == CBOR_NULL) {
-    } else
-      goto oscore_fail;
-
-    /* partial_iv */
-    ret = oscore_cbor_get_next_element(&info_buf, &info_buf_len);
-    if (ret == CBOR_BYTE_STRING) {
-      partial_iv.length = oscore_cbor_get_element_size(&info_buf,
-                                                       &info_buf_len);
-      if (partial_iv.length > info_buf_len)
-        goto oscore_fail;
-      partial_iv.s = info_buf;
-      info_buf += partial_iv.length;
-      info_buf_len -= partial_iv.length;
-      have_partial_iv = 1;
-    } else if (ret == CBOR_SIMPLE_VALUE &&
-               oscore_cbor_get_element_size(&info_buf,
-                                            &info_buf_len) == CBOR_NULL) {
-    } else
-      goto oscore_fail;
-
-    /* nonce */
-    ret = oscore_cbor_get_next_element(&info_buf, &info_buf_len);
-    if (ret == CBOR_BYTE_STRING) {
-      nonce.length = oscore_cbor_get_element_size(&info_buf,
-                                                  &info_buf_len);
-      if (nonce.length > info_buf_len)
-        goto oscore_fail;
-      nonce.s = info_buf;
-      info_buf += nonce.length;
-      info_buf_len -= nonce.length;
-      have_nonce = 1;
-    } else if (ret == CBOR_SIMPLE_VALUE &&
-               oscore_cbor_get_element_size(&info_buf,
-                                            &info_buf_len) == CBOR_NULL) {
-    } else
+    /* id_context, aad, partial_iv, nonce */
+    if (!read_cbor_opt_bstr(&info_buf, &info_buf_len, &id_context, &have_id_context) ||
+        !read_cbor_opt_bstr(&info_buf, &info_buf_len, &aad, &have_aad) ||
+        !read_cbor_opt_bstr(&info_buf, &info_buf_len, &partial_iv, &have_partial_iv) ||
+        !read_cbor_opt_bstr(&info_buf, &info_buf_len, &nonce, &have_nonce))
       goto oscore_fail;
 
     osc_ctx = oscore_find_context(session, oscore_key_id,
