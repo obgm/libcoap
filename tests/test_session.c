@@ -619,6 +619,31 @@ t_async_delay_wrap(void) {
   coap_free_context(context);
 }
 
+static void
+t_async_delay_tick0(void) {
+  coap_context_t *context = coap_new_context(NULL);
+  coap_session_t *s;
+  coap_async_t *async;
+  coap_tick_t now;
+  int i;
+
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(context);
+  s = coap_new_client_session(context, NULL, coap_session_get_addr_remote(session),
+                              COAP_PROTO_UDP);
+  CU_ASSERT_PTR_NOT_NULL(s);
+  async = s ? t_register_pending(s, 1) : NULL;
+  CU_ASSERT_PTR_NOT_NULL(async);
+  /* The sum of tick and delay is 0 unless the tick changes in between */
+  for (i = 0; async && i < 100; i++) {
+    coap_ticks(&now);
+    coap_async_set_delay(async, (coap_tick_t)0 - now);
+    CU_ASSERT_NOT_EQUAL(async->delay, 0);
+  }
+  if (s)
+    coap_session_release(s);
+  coap_free_context(context);
+}
+
 static unsigned int async_repeat_runs;
 
 static void
@@ -2100,6 +2125,7 @@ t_init_session_tests(void) {
   SESSION_TEST(suite, t_async_limits);
   SESSION_TEST(suite, t_async_next_due);
   SESSION_TEST(suite, t_async_delay_wrap);
+  SESSION_TEST(suite, t_async_delay_tick0);
   SESSION_TEST(suite, t_async_repeat_request);
   SESSION_TEST(suite, t_observe_local_address);
 #endif

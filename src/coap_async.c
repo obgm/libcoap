@@ -143,6 +143,9 @@ coap_async_trigger_lkd(coap_async_t *async) {
   assert(async != NULL);
   coap_lock_check_locked();
   coap_ticks(&async->delay);
+  /* 0 is an indefinite delay for coap_check_async() */
+  if (async->delay == 0)
+    async->delay = 1;
 
   coap_log_debug("   %s: Async request triggered\n",
                  coap_session_str(async->session));
@@ -166,6 +169,9 @@ coap_async_set_delay_lkd(coap_async_t *async, coap_tick_t delay) {
 
   if (delay) {
     async->delay = now + delay;
+    /* 0 is an indefinite delay for coap_check_async() */
+    if (async->delay == 0)
+      async->delay = 1;
     coap_update_io_timer(async->session->context, delay);
     coap_log_debug("   %s: Async request delayed for %u.%03u secs\n",
                    coap_session_str(async->session),
