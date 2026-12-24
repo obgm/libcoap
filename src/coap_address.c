@@ -397,8 +397,14 @@ coap_address_set_unix_domain(coap_address_t *addr,
   size_t ofs = 0;
 
   coap_address_init(addr);
-  addr->addr.cun.sun_family = AF_UNIX;
   for (i = 0; i < host_len; i++) {
+    /* A truncated path is the name of another file */
+    if (ofs == COAP_UNIX_PATH_MAX - 1) {
+      coap_log_warn("coap_address_set_unix_domain: path longer than %u bytes\n",
+                    (unsigned int)(COAP_UNIX_PATH_MAX - 1));
+      coap_address_init(addr);
+      return 0;
+    }
     if ((host_len - i) >= 3 && host[i] == '%' && host[i+1] == '2' &&
         (host[i+2] == 'F' || host[i+2] == 'f')) {
       addr->addr.cun.sun_path[ofs++] = '/';
@@ -406,13 +412,9 @@ coap_address_set_unix_domain(coap_address_t *addr,
     } else {
       addr->addr.cun.sun_path[ofs++] = host[i];
     }
-    if (ofs == COAP_UNIX_PATH_MAX)
-      break;
   }
-  if (ofs < COAP_UNIX_PATH_MAX)
-    addr->addr.cun.sun_path[ofs] = '\000';
-  else
-    addr->addr.cun.sun_path[ofs-1] = '\000';
+  addr->addr.cun.sun_path[ofs] = '\000';
+  addr->addr.cun.sun_family = AF_UNIX;
   return 1;
 #else /* ! COAP_AF_UNIX_SUPPORT */
   (void)addr;
