@@ -390,9 +390,18 @@ coap_io_prepare_io_lkd(coap_context_t *ctx,
     coap_session_unhold_lkd(session);
     nextpdu = coap_peek_next(ctx);
   }
-  if (nextpdu && coap_ticks_le(ctx->sendqueue_basetime, now) &&
-      (nextpdu->t - (now - ctx->sendqueue_basetime) < timeout))
-    timeout = nextpdu->t - (now - ctx->sendqueue_basetime);
+  if (nextpdu) {
+    coap_tick_t due_in;
+
+    if (coap_ticks_le(ctx->sendqueue_basetime, now)) {
+      due_in = nextpdu->t - (now - ctx->sendqueue_basetime);
+    } else {
+      /* A CON was added to an empty queue above, which is later than now */
+      due_in = nextpdu->t + (ctx->sendqueue_basetime - now);
+    }
+    if (due_in < timeout)
+      timeout = due_in;
+  }
 
   /* Check for DTLS timeouts */
   if (ctx->dtls_context) {
