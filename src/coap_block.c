@@ -3652,6 +3652,23 @@ coap_handle_request_put_block(coap_context_t *context,
 #endif /* !COAP_OSCORE_SUPPORT && COAP_SERVER_SUPPORT */
   }
 
+  /*
+   * A new Message ID for block 0 of an incomplete body that already has its
+   * block 0 means that the client has started again (RFC7959 2.5), so drop
+   * what was received before. A retransmission keeps the Message ID. Reliable
+   * transports do not retransmit. Q-Block1 is left alone as it sends blocks
+   * in any order.
+   */
+  if (lg_srcv && block_option == COAP_OPTION_BLOCK1 && block.num == 0 &&
+      check_if_received_block(&lg_srcv->rec_blocks, 0) &&
+      (COAP_PROTO_RELIABLE(session->proto) || pdu->mid != lg_srcv->block0_mid)) {
+    coap_log_debug("** %s: lg_srcv %p restarted by new block 0\n",
+                   coap_session_str(session), (void *)lg_srcv);
+    LL_DELETE(session->lg_srcv, lg_srcv);
+    coap_block_delete_lg_srcv(session, lg_srcv);
+    lg_srcv = NULL;
+  }
+
   if (!lg_srcv && block.num != 0 && session->block_mode & COAP_BLOCK_NOT_RANDOM_BLOCK1) {
     coap_add_data(response, sizeof("Missing block 0")-1,
                   (const uint8_t *)"Missing block 0");
@@ -3801,6 +3818,8 @@ coap_handle_request_put_block(coap_context_t *context,
       /* Update list of blocks received */
       if (blocks_add_entry(&lg_srcv->rec_blocks, block.num, block_m)) {
         update_data = 1;
+        if (block.num == 0)
+          lg_srcv->block0_mid = pdu->mid;
       } else {
         coap_ticks(&lg_srcv->rec_blocks.last_seen);
         coap_log_debug("Block nr %u ignored (too many missing blocks)\n", block.num);
