@@ -1548,6 +1548,51 @@ t_session5(void) {
   session = NULL;
 }
 
+#if COAP_AF_UNIX_SUPPORT
+/*
+ * A Unix domain path that is longer than COAP_UNIX_PATH_MAX - 1 after
+ * translating %2F is refused, and not truncated.
+ */
+static void
+t_session_unix_path_length(void) {
+  coap_address_t addr;
+  char path[COAP_UNIX_PATH_MAX + 8];
+  char enc[3 * COAP_UNIX_PATH_MAX];
+  size_t i;
+
+  memset(path, 'a', sizeof(path));
+  path[0] = '/';
+
+  /* the longest path that fits */
+  CU_ASSERT_EQUAL(coap_address_set_unix_domain(&addr, (const uint8_t *)path,
+                                               COAP_UNIX_PATH_MAX - 1), 1);
+  CU_ASSERT(coap_is_af_unix(&addr));
+  CU_ASSERT_EQUAL(strlen(addr.addr.cun.sun_path), COAP_UNIX_PATH_MAX - 1);
+  CU_ASSERT_EQUAL(memcmp(addr.addr.cun.sun_path, path, COAP_UNIX_PATH_MAX - 1), 0);
+
+  /* one byte more: refused, and nothing of it is an address */
+  CU_ASSERT_EQUAL(coap_address_set_unix_domain(&addr, (const uint8_t *)path,
+                                               COAP_UNIX_PATH_MAX), 0);
+  CU_ASSERT(!coap_is_af_unix(&addr));
+  CU_ASSERT_EQUAL(addr.addr.cun.sun_path[0], 0);
+  CU_ASSERT_EQUAL(coap_address_set_unix_domain(&addr, (const uint8_t *)path,
+                                               sizeof(path)), 0);
+  CU_ASSERT(!coap_is_af_unix(&addr));
+
+  /* every '/' written as %2F: the translated length counts */
+  for (i = 0; i < COAP_UNIX_PATH_MAX - 1; i++) {
+    memcpy(&enc[3 * i], "%2F", 3);
+  }
+  CU_ASSERT_EQUAL(coap_address_set_unix_domain(&addr, (const uint8_t *)enc,
+                                               3 * (COAP_UNIX_PATH_MAX - 1)), 1);
+  CU_ASSERT_EQUAL(strlen(addr.addr.cun.sun_path), COAP_UNIX_PATH_MAX - 1);
+  memcpy(&enc[3 * (COAP_UNIX_PATH_MAX - 1)], "%2f", 3);
+  CU_ASSERT_EQUAL(coap_address_set_unix_domain(&addr, (const uint8_t *)enc,
+                                               3 * COAP_UNIX_PATH_MAX), 0);
+  CU_ASSERT(!coap_is_af_unix(&addr));
+}
+#endif /* COAP_AF_UNIX_SUPPORT */
+
 static unsigned int t_rst_writes;
 
 static ssize_t
@@ -2118,6 +2163,9 @@ t_init_session_tests(void) {
   SESSION_TEST(suite, t_session3);
   SESSION_TEST(suite, t_session4);
   SESSION_TEST(suite, t_session5);
+#if COAP_AF_UNIX_SUPPORT
+  SESSION_TEST(suite, t_session_unix_path_length);
+#endif /* COAP_AF_UNIX_SUPPORT */
   SESSION_TEST(suite, t_session_malformed_request);
   SESSION_TEST(suite, t_session_max_transmit_time);
   SESSION_TEST(suite, t_io_next_timeout_wrap);

@@ -315,7 +315,8 @@ void coap_address_init(coap_address_t *addr);
  * @param host_len The length of the parsed host from the CoAP URI with
  *                 potential %2F encoding.
  *
- * @return @c 1 success, @c 0 failure.
+ * @return @c 1 success, @c 0 failure (no AF_UNIX support, or the path is longer
+ *         than COAP_UNIX_PATH_MAX - 1 after translating any %2F).
  */
 int coap_address_set_unix_domain(coap_address_t *addr,
                                  const uint8_t *host, size_t host_len);
