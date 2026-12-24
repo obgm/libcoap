@@ -1240,7 +1240,7 @@ static int
 block1_put_data(coap_option_num_t opt, const uint32_t *blks,
                 const size_t *payload_lens, size_t count, size_t size1,
                 uint8_t *body, size_t body_size, size_t *len,
-                coap_pdu_code_t *code, uint8_t blk_szx) {
+                coap_pdu_code_t *code, uint8_t blk_szx, const coap_mid_t *mids) {
   coap_lg_srcv_t *lg_srcv;
   coap_context_t *sctx;
   coap_session_t *ssession;
@@ -1290,6 +1290,8 @@ block1_put_data(coap_option_num_t opt, const uint32_t *blks,
       request = block1_request_payload(ssession, opt, blks[i], size1,
                                        payload, payload_len);
       coap_free(payload);
+      if (request && mids)
+        request->mid = mids[i];
       response = coap_pdu_init(COAP_MESSAGE_ACK, 0, 0, 256);
       *len = 0;
       if (request && response) {
@@ -1320,7 +1322,7 @@ block1_put_data(coap_option_num_t opt, const uint32_t *blks,
 static int
 block1_put(coap_option_num_t opt, const uint32_t *blks, size_t count,
            size_t size1, size_t *len, coap_pdu_code_t *code) {
-  return block1_put_data(opt, blks, NULL, count, size1, NULL, 0, len, code, 0);
+  return block1_put_data(opt, blks, NULL, count, size1, NULL, 0, len, code, 0, NULL);
 }
 
 /* A Block1 body is presented with the length the last block ends at,
@@ -1376,7 +1378,7 @@ t_block_block1_szx_downshift(void) {
   memset(body, 0, sizeof(body));
   CU_ASSERT(block1_put_data(COAP_OPTION_BLOCK1, blocks, payload_lens, 2,
                             sizeof(body), body, sizeof(body),
-                            &len, &code, 16) == 0);
+                            &len, &code, 16, NULL) == 0);
   CU_ASSERT(len == sizeof(body));
   CU_ASSERT(memcmp(body, expected, sizeof(body)) == 0);
 }
@@ -1395,6 +1397,7 @@ t_block_block1_szx_downshift_late_copy(void) {
     (3 << 4) | (0 << 3) | 1
   };
   static const size_t payload_lens[] = { 64, 32, 64, 32 };
+  static const coap_mid_t mids[] = { 1, 2, 1, 3 };
   uint8_t body[128];
   uint8_t expected[128];
   coap_pdu_code_t code;
@@ -1406,7 +1409,7 @@ t_block_block1_szx_downshift_late_copy(void) {
   memset(body, 0, sizeof(body));
   CU_ASSERT(block1_put_data(COAP_OPTION_BLOCK1, blocks, payload_lens, 4,
                             sizeof(body), body, sizeof(body),
-                            &len, &code, 32) == 0);
+                            &len, &code, 32, mids) == 0);
   CU_ASSERT(len == sizeof(body));
   CU_ASSERT(memcmp(body, expected, sizeof(body)) == 0);
 }
@@ -1426,7 +1429,7 @@ t_block_block1_size_change(const uint32_t *blocks, const size_t *payload_lens,
 
   for (i = 0; i < sizeof(max_sizes) / sizeof(max_sizes[0]); i++) {
     CU_ASSERT(block1_put_data(COAP_OPTION_BLOCK1, blocks, payload_lens, count,
-                              256, NULL, 0, &len, &code, max_sizes[i]) == 1);
+                              256, NULL, 0, &len, &code, max_sizes[i], NULL) == 1);
     CU_ASSERT(code == COAP_RESPONSE_CODE(400));
     CU_ASSERT(len == 0);
     CU_ASSERT(block1_bodies_left == 0);
@@ -1456,7 +1459,7 @@ t_block_block1_smaller_than_max(void) {
     memset(body, 0, sizeof(body));
     CU_ASSERT(block1_put_data(COAP_OPTION_BLOCK1, blocks, payload_lens, 3,
                               sizeof(body), body, sizeof(body),
-                              &len, &code, max_sizes[i]) == 0);
+                              &len, &code, max_sizes[i], NULL) == 0);
     CU_ASSERT(code != COAP_RESPONSE_CODE(400));
     CU_ASSERT(len == sizeof(body));
     CU_ASSERT(memcmp(body, expected, sizeof(body)) == 0);
@@ -1509,8 +1512,47 @@ t_block_block1_szx_gap(void) {
   size_t len;
 
   CU_ASSERT(block1_put_data(COAP_OPTION_BLOCK1, blocks, payload_lens, 2,
-                            2048, NULL, 0, &len, &code, 0) == 1);
+                            2048, NULL, 0, &len, &code, 0, NULL) == 1);
   CU_ASSERT(len == 0);
+}
+
+/*
+ * A new block 0 (new Message ID) restarts an incomplete Block1 body, while a
+ * retransmitted block 0 (same Message ID) does not.
+ */
+static void
+t_block_block1_restart(void) {
+  static const uint32_t restart[] = { (0 << 4) | (1 << 3), (0 << 4) | (1 << 3),
+                                      (1 << 4) | (0 << 3)
+                                    };
+  static const coap_mid_t restart_mids[] = { 1, 2, 3 };
+  static const uint32_t resent[] = { (0 << 4) | (1 << 3), (1 << 4) | (1 << 3),
+                                     (0 << 4) | (1 << 3), (2 << 4) | (0 << 3)
+                                   };
+  static const coap_mid_t resent_mids[] = { 1, 2, 1, 3 };
+  static const size_t payload_lens[] = { 16, 16, 16, 16 };
+  uint8_t body[48];
+  uint8_t expected[48];
+  coap_pdu_code_t code;
+  size_t len;
+
+  /* The payload of the n-th request is filled with 'b' + n */
+  memset(expected, 'c', 16);
+  memset(&expected[16], 'd', 16);
+  CU_ASSERT(block1_put_data(COAP_OPTION_BLOCK1, restart, payload_lens, 3, 32,
+                            body, sizeof(body), &len, &code, 0,
+                            restart_mids) == 0);
+  CU_ASSERT(len == 32);
+  CU_ASSERT(memcmp(body, expected, 32) == 0);
+
+  memset(expected, 'b', 16);
+  memset(&expected[16], 'c', 16);
+  memset(&expected[32], 'e', 16);
+  CU_ASSERT(block1_put_data(COAP_OPTION_BLOCK1, resent, payload_lens, 4, 48,
+                            body, sizeof(body), &len, &code, 0,
+                            resent_mids) == 0);
+  CU_ASSERT(len == 48);
+  CU_ASSERT(memcmp(body, expected, 48) == 0);
 }
 
 /*
@@ -2402,6 +2444,7 @@ t_init_block_tests(void) {
   BLOCK_TEST(suite, t_block_block1_szx_downshift);
   BLOCK_TEST(suite, t_block_block1_szx_downshift_late_copy);
   BLOCK_TEST(suite, t_block_block1_szx_gap);
+  BLOCK_TEST(suite, t_block_block1_restart);
   BLOCK_TEST(suite, t_block_block1_other_request);
   BLOCK_TEST(suite, t_block_block1_other_method);
   BLOCK_TEST(suite, t_block_block1_smaller_than_max);
