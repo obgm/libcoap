@@ -1835,7 +1835,8 @@ static void
 t_parse_pdu_duplicate_oscore(void) {
   uint8_t teststr[] = { 0x40, 0x01, 0x00, 0x01,
                         0x91, 0x01,
-                        0x01, 0x02 };
+                        0x01, 0x02
+                      };
   int result;
 
   result = coap_pdu_parse(COAP_PROTO_UDP, teststr, sizeof(teststr), pdu);
