@@ -2200,7 +2200,7 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
       coap_log_oscore("RFC9175 retransmit pdu\n");
       /* Do not care if this fails */
       if (coap_retransmit_oscore_pdu(session, sent_pdu, opt) != COAP_INVALID_MID) {
-        session->doing_b_1_2 = 1;
+        session->doing_b_1_2 = 2;
       }
       goto error_no_ack;
     }

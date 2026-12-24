@@ -3293,11 +3293,20 @@ t_echo_get(coap_resource_t *resource COAP_UNUSED,
   coap_pdu_set_code(response, COAP_RESPONSE_CODE_CONTENT);
 }
 
+static int t_echo_warnings;
+
+static void
+t_echo_log(coap_log_t level, const char *message) {
+  if (level <= COAP_LOG_WARN && strstr(message, "could not be decrypted"))
+    t_echo_warnings++;
+}
+
 /*
  * A 4.01 with Echo (RFC8613 B.1.2) makes the client re-send the request.
  * The NSTART slot of the first request must be released exactly once, and
  * the re-sent request must go out before a request already waiting for
  * that slot, else the server's new Echo makes the re-sent one stale.
+ * This is not a decryption failure, so there is no warning.
  */
 static void
 t_oscore_echo_nstart(void) {
@@ -3305,7 +3314,8 @@ t_oscore_echo_nstart(void) {
       "master_secret,hex,\"0102030405060708090a0b0c0d0e0f10\"\n"
       "master_salt,hex,\"9e7ca92223786340\"\n"
       "sender_id,hex,\"\"\n"
-      "recipient_id,hex,\"01\"\n";
+      "recipient_id,hex,\"01\"\n"
+      "rfc8613_b_1_2,bool,false\n";
   static const char s_conf_data[] =
       "master_secret,hex,\"0102030405060708090a0b0c0d0e0f10\"\n"
       "master_salt,hex,\"9e7ca92223786340\"\n"
@@ -3330,6 +3340,7 @@ t_oscore_echo_nstart(void) {
   uint8_t token;
   int i;
   int in_flight;
+  coap_log_t log_level = coap_get_log_level();
 
   coap_address_init(&saddr);
   saddr.size = sizeof(struct sockaddr_in6);
@@ -3358,6 +3369,9 @@ t_oscore_echo_nstart(void) {
                                              COAP_PROTO_UDP, oscore_conf);
   FailIf_CU_ASSERT_PTR_NOT_NULL(c_session);
 
+  t_echo_warnings = 0;
+  coap_set_log_level(COAP_LOG_WARN);
+  coap_set_log_handler(t_echo_log);
   t_echo_content = 0;
   for (token = 1; token <= 2; token++) {
     pdu = coap_new_pdu(COAP_MESSAGE_CON, COAP_REQUEST_CODE_GET, c_session);
@@ -3382,9 +3396,12 @@ t_oscore_echo_nstart(void) {
     CU_ASSERT(c_session->con_active == in_flight);
   }
   CU_ASSERT(t_echo_content == 2);
+  CU_ASSERT(t_echo_warnings == 0);
   CU_ASSERT(c_session->con_active == 0);
 
 fail:
+  coap_set_log_handler(NULL);
+  coap_set_log_level(log_level);
   coap_free_context(c_ctx);
   coap_free_context(s_ctx);
 }

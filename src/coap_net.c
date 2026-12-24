@@ -5831,9 +5831,12 @@ coap_dispatch_pdu(coap_context_t *context, coap_session_t *session,
         /* Flush out any entries on session->delayqueue */
         coap_session_connected(session);
       if (dec_pdu == NULL) {
-        if (session->recipient_ctx == NULL ||
-            (session->recipient_ctx->initial_state == 0 &&
-             session->b_2_step == COAP_OSCORE_B_2_NONE)) {
+        if (session->doing_b_1_2 == 2) {
+          /* Not a failure, the request was sent again with the Echo option */
+          session->doing_b_1_2 = 1;
+        } else if (session->recipient_ctx == NULL ||
+                   (session->recipient_ctx->initial_state == 0 &&
+                    session->b_2_step == COAP_OSCORE_B_2_NONE)) {
           coap_log_warn("OSCORE: PDU could not be decrypted\n");
         }
         coap_delete_node_lkd(sent);
