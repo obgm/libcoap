@@ -1787,6 +1787,55 @@ test_find_func(const coap_session_t *session,
 }
 
 /*
+ * A request with an empty kid context (OSCORE option without one: the
+ * ctxkey_id has no data pointer) finds the context that has an empty ID
+ * Context, without comparing zero bytes from a null pointer.
+ */
+static void
+t_find_empty_id_context(void) {
+  static const char conf_data[] =
+      "master_secret,hex,\"0102030405060708090a0b0c0d0e0f10\"\n"
+      "master_salt,hex,\"9e7ca92223786340\"\n"
+      "id_context,hex,\"\"\n"
+      "sender_id,hex,\"01\"\n"
+      "recipient_id,hex,\"02\"\n";
+  static const uint8_t rid_data[] = { 0x02 };
+  const coap_str_const_t conf = { sizeof(conf_data) - 1,
+                                  (const uint8_t *)conf_data
+                                };
+  coap_session_t *session = NULL;
+  coap_oscore_conf_t *oscore_conf;
+  oscore_ctx_t *osc_ctx;
+  oscore_recipient_ctx_t *rcp_ctx = NULL;
+  coap_bin_const_t rcpkey_id = { sizeof(rid_data), rid_data };
+  coap_bin_const_t ctxkey_id = { 0, NULL };
+
+  oscore_conf = coap_new_oscore_conf(conf, NULL, NULL, 0);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(oscore_conf);
+  coap_context_oscore_server(ctx, oscore_conf);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(ctx->p_osc_ctx);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(ctx->p_osc_ctx->id_context);
+  CU_ASSERT(ctx->p_osc_ctx->id_context->length == 0);
+
+  session = coap_malloc_type(COAP_SESSION, sizeof(coap_session_t));
+  FailIf_CU_ASSERT_PTR_NOT_NULL(session);
+  memset(session, 0, sizeof(coap_session_t));
+  session->context = ctx;
+  session->proto = COAP_PROTO_UDP;
+  session->type = COAP_SESSION_TYPE_SERVER;
+
+  coap_lock_lock();
+  osc_ctx = oscore_find_context(session, rcpkey_id, &ctxkey_id, NULL, &rcp_ctx);
+  coap_lock_unlock();
+  CU_ASSERT(osc_ctx == ctx->p_osc_ctx);
+  CU_ASSERT_PTR_NOT_NULL(rcp_ctx);
+
+fail:
+  coap_free_type(COAP_SESSION, session);
+  oscore_free_contexts(ctx);
+}
+
+/*
  * t_find_1: External find with single recipient.
  * Context is registered on coap_context and freed with oscore_free_contexts().
  */
@@ -3543,6 +3592,7 @@ t_init_oscore_tests(void) {
 
     OSCORE_TEST(t_oscore_option_b_2_wrap);
     OSCORE_TEST(t_oscore_aead_alg_16_64_256);
+    OSCORE_TEST(t_find_empty_id_context);
 #if COAP_CLIENT_SUPPORT
     OSCORE_TEST(t_oscore_decrypt_fail_nstart);
     OSCORE_TEST(t_oscore_echo_nstart);
