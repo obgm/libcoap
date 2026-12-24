@@ -3075,6 +3075,7 @@ fail:
 }
 
 static int t_echo_content;
+static int t_echo_fresh; /* The resource wants an Echo option of its own */
 
 static coap_response_t
 t_echo_response(coap_session_t *session COAP_UNUSED,
@@ -3089,9 +3090,19 @@ t_echo_response(coap_session_t *session COAP_UNUSED,
 static void
 t_echo_get(coap_resource_t *resource COAP_UNUSED,
            coap_session_t *session COAP_UNUSED,
-           const coap_pdu_t *request COAP_UNUSED,
+           const coap_pdu_t *request,
            const coap_string_t *query COAP_UNUSED,
            coap_pdu_t *response) {
+  static const uint8_t echo[] = { 'f', 'r', 'e', 's', 'h' };
+  coap_opt_iterator_t opt_iter;
+  coap_opt_t *opt = coap_check_option(request, COAP_OPTION_ECHO, &opt_iter);
+
+  if (t_echo_fresh && (!opt || coap_opt_length(opt) != sizeof(echo) ||
+                       memcmp(coap_opt_value(opt), echo, sizeof(echo)) != 0)) {
+    coap_pdu_set_code(response, COAP_RESPONSE_CODE_UNAUTHORIZED);
+    coap_add_option(response, COAP_OPTION_ECHO, sizeof(echo), echo);
+    return;
+  }
   coap_pdu_set_code(response, COAP_RESPONSE_CODE_CONTENT);
 }
 
@@ -3189,6 +3200,18 @@ t_oscore_echo_nstart(void) {
 fail:
   coap_free_context(c_ctx);
   coap_free_context(s_ctx);
+}
+
+/*
+ * The first request gets a 4.01 with Echo from libcoap (RFC8613 B.1.2), and then
+ * another one from the resource (RFC9175 2.3). So the Echo option of a request
+ * that is sent again has to be replaced.
+ */
+static void
+t_oscore_echo_twice(void) {
+  t_echo_fresh = 1;
+  t_oscore_echo_nstart();
+  t_echo_fresh = 0;
 }
 
 static struct {
@@ -3546,6 +3569,7 @@ t_init_oscore_tests(void) {
 #if COAP_CLIENT_SUPPORT
     OSCORE_TEST(t_oscore_decrypt_fail_nstart);
     OSCORE_TEST(t_oscore_echo_nstart);
+    OSCORE_TEST(t_oscore_echo_twice);
     OSCORE_TEST(iot_oscore_echo_duplicate_request);
     OSCORE_TEST(t_oscore_first_wait);
 #endif /* COAP_CLIENT_SUPPORT */

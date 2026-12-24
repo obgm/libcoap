@@ -729,7 +729,8 @@ coap_retransmit_oscore_pdu(coap_session_t *session,
     if (!resend_pdu)
       goto error;
     if (echo) {
-      coap_insert_option(resend_pdu, COAP_OPTION_ECHO, coap_opt_length(echo),
+      /* There already is an Echo option if this is not the first challenge */
+      coap_update_option(resend_pdu, COAP_OPTION_ECHO, coap_opt_length(echo),
                          coap_opt_value(echo));
     }
     if (opt) {
