@@ -20,6 +20,13 @@
 static int track_counts[COAP_MEM_TAG_LAST];
 static int peak_counts[COAP_MEM_TAG_LAST];
 static int fail_counts[COAP_MEM_TAG_LAST];
+#if ! COAP_THREAD_SAFE
+/* m_mem_track only exists if thread safe, and there is nothing to lock if not */
+#undef coap_mutex_lock
+#undef coap_mutex_unlock
+#define coap_mutex_lock(a)
+#define coap_mutex_unlock(a)
+#endif /* ! COAP_THREAD_SAFE */
 #endif /* COAP_MEMORY_TYPE_TRACK */
 #endif /* ! (WITH_LWIP && ! MEM_LIBC_MALLOC) */
 
