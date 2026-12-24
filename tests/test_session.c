@@ -1732,6 +1732,237 @@ t_session_max_transmit_time(void) {
   CU_ASSERT_EQUAL(COAP_MAX_TRANSMIT_SPAN(&timing), 45);
 }
 
+static unsigned int retry_ack_count;
+static coap_mid_t retry_ack_mid;
+static unsigned int retry_response_count;
+
+static ssize_t
+t_retry_write(coap_session_t *s COAP_UNUSED, const uint8_t *data, size_t len) {
+  if (len >= 4 && ((data[0] >> 4) & 3) == COAP_MESSAGE_ACK && data[1] == 0) {
+    retry_ack_count++;
+    retry_ack_mid = (coap_mid_t)((data[2] << 8) | data[3]);
+  }
+  return (ssize_t)len;
+}
+
+static coap_response_t
+t_retry_response(coap_session_t *s COAP_UNUSED, const coap_pdu_t *sent COAP_UNUSED,
+                 const coap_pdu_t *received COAP_UNUSED, const coap_mid_t mid COAP_UNUSED) {
+  retry_response_count++;
+  return COAP_RESPONSE_OK;
+}
+
+static void
+t_retry_dgram(coap_context_t *context, coap_session_t *s, uint8_t *data, size_t len) {
+  coap_lock_lock(return);
+  coap_handle_dgram(context, s, data, len);
+  coap_lock_unlock();
+}
+
+static void
+t_session_separate_retry(void) {
+  static const uint8_t body[] = "request body";
+  unsigned int code;
+
+  for (code = 0; code < 2; code++) {
+    coap_context_t *context = coap_new_context(NULL);
+    coap_session_t *s;
+    coap_address_t addr;
+    coap_mid_t mids[2];
+    coap_queue_t *retry;
+    coap_tick_t due;
+    const uint8_t *data;
+    size_t len;
+    uint8_t ack[] = { 0x60, 0, 0, 0 };
+    uint8_t error[] = { 0x41, 0, 0x12, 0x34, 0xa0, 0xd1, 0x01, 0x05 };
+    uint8_t other[] = { 0x41, COAP_RESPONSE_CODE_CONTENT, 0x56, 0x78, 0xb0 };
+    unsigned int i;
+
+    CU_ASSERT_PTR_NOT_NULL(context);
+    if (!context)
+      return;
+    coap_address_init(&addr);
+    addr.size = sizeof(struct sockaddr_in6);
+    addr.addr.sin6.sin6_family = AF_INET6;
+    addr.addr.sin6.sin6_addr = in6addr_loopback;
+    addr.addr.sin6.sin6_port = htons(20011);
+    s = coap_new_client_session(context, NULL, &addr, COAP_PROTO_UDP);
+    CU_ASSERT_PTR_NOT_NULL(s);
+    if (!s)
+      goto cleanup;
+    s->sock.lfunc[COAP_LAYER_SESSION].l_write = t_retry_write;
+    s->max_token_checked = COAP_EXT_T_CHECKED;
+    s->tx_token = 0xaf;
+    coap_session_set_nstart(s, 2);
+    coap_register_response_handler(context, t_retry_response);
+    retry_ack_count = retry_response_count = 0;
+
+    for (i = 0; i < 2; i++) {
+      uint8_t token = i ? 0xb0 : 0xa0;
+      coap_pdu_t *request = coap_new_pdu(COAP_MESSAGE_CON, COAP_REQUEST_CODE_FETCH, s);
+
+      CU_ASSERT_PTR_NOT_NULL(request);
+      if (!request)
+        goto cleanup;
+      CU_ASSERT(coap_add_token(request, 1, &token));
+      CU_ASSERT(coap_add_option(request, COAP_OPTION_URI_PATH, 1,
+                                (const uint8_t *)(i ? "b" : "a")));
+      CU_ASSERT(coap_add_data(request, sizeof(body) - 1, body));
+      mids[i] = coap_send(s, request);
+      CU_ASSERT(mids[i] != COAP_INVALID_MID);
+    }
+    for (i = 0; i < 2; i++) {
+      ack[2] = (uint8_t)(mids[i] >> 8);
+      ack[3] = (uint8_t)mids[i];
+      t_retry_dgram(context, s, ack, sizeof(ack));
+    }
+    CU_ASSERT_PTR_NOT_NULL(s->lg_crcv);
+    if (!s->lg_crcv)
+      goto cleanup;
+    CU_ASSERT_PTR_NOT_NULL(s->lg_crcv->next);
+    error[1] = code ? COAP_RESPONSE_CODE(429) : COAP_RESPONSE_CODE(503);
+    t_retry_dgram(context, s, error, sizeof(error));
+    CU_ASSERT_EQUAL(retry_ack_count, 1);
+    CU_ASSERT_EQUAL(retry_ack_mid, 0x1234);
+    retry = context->sendqueue;
+    CU_ASSERT_PTR_NOT_NULL(retry);
+    if (!retry)
+      goto cleanup;
+    CU_ASSERT_PTR_NULL(retry->next);
+    CU_ASSERT_EQUAL(retry->timeout, 5 * COAP_TICKS_PER_SECOND);
+    CU_ASSERT_EQUAL(retry->pdu->actual_token.length, 1);
+    CU_ASSERT_EQUAL(retry->pdu->actual_token.s[0], 0xa0);
+    if (coap_get_data(retry->pdu, &len, &data)) {
+      CU_ASSERT_EQUAL(len, sizeof(body) - 1);
+      if (len == sizeof(body) - 1)
+        CU_ASSERT(memcmp(data, body, len) == 0);
+    } else {
+      CU_FAIL("retry request has no data");
+    }
+    due = retry->t;
+
+    t_retry_dgram(context, s, other, sizeof(other));
+    CU_ASSERT_EQUAL(retry_response_count, 1);
+    CU_ASSERT_EQUAL(retry_ack_count, 2);
+    t_retry_dgram(context, s, error, sizeof(error));
+    CU_ASSERT_EQUAL(retry_ack_count, 3);
+    CU_ASSERT_EQUAL(retry_ack_mid, 0x1234);
+    CU_ASSERT_PTR_EQUAL(context->sendqueue, retry);
+    if (context->sendqueue != retry)
+      goto cleanup;
+    CU_ASSERT_EQUAL(retry->t, due);
+    CU_ASSERT_PTR_NULL(retry->next);
+    CU_ASSERT_EQUAL(retry_response_count, 1);
+
+    error[2] = 0x23;
+    error[3] = 0x45;
+    t_retry_dgram(context, s, error, sizeof(error));
+    CU_ASSERT_EQUAL(retry_ack_mid, 0x2345);
+    retry = context->sendqueue;
+    CU_ASSERT_PTR_NOT_NULL(retry);
+    if (!retry)
+      goto cleanup;
+    due = retry->t;
+    error[2] = 0x12;
+    error[3] = 0x34;
+    t_retry_dgram(context, s, error, sizeof(error));
+    CU_ASSERT_EQUAL(retry_ack_count, 5);
+    CU_ASSERT_EQUAL(retry_ack_mid, 0x1234);
+    CU_ASSERT_PTR_EQUAL(context->sendqueue, retry);
+    if (context->sendqueue != retry)
+      goto cleanup;
+    CU_ASSERT_EQUAL(retry->t, due);
+    CU_ASSERT_PTR_NULL(retry->next);
+cleanup:
+    if (s)
+      coap_session_release(s);
+    coap_free_context(context);
+  }
+}
+
+static void
+t_session_retry_non_and_ack(void) {
+  unsigned int is_ack;
+
+  for (is_ack = 0; is_ack < 2; is_ack++) {
+    coap_context_t *context = coap_new_context(NULL);
+    coap_address_t addr;
+    coap_session_t *s;
+    coap_pdu_t *request;
+    coap_mid_t mid;
+    uint8_t token = 0xe0;
+    uint8_t ack[] = { 0x60, 0, 0, 0 };
+    uint8_t error[] = { 0x51, COAP_RESPONSE_CODE(503), 0x33, 0x44, 0xe0 };
+
+    CU_ASSERT_PTR_NOT_NULL(context);
+    if (!context)
+      return;
+    coap_address_init(&addr);
+    addr.size = sizeof(struct sockaddr_in6);
+    addr.addr.sin6.sin6_family = AF_INET6;
+    addr.addr.sin6.sin6_addr = in6addr_loopback;
+    addr.addr.sin6.sin6_port = htons(20011);
+    s = coap_new_client_session(context, NULL, &addr, COAP_PROTO_UDP);
+    CU_ASSERT_PTR_NOT_NULL(s);
+    if (!s)
+      goto cleanup;
+    s->sock.lfunc[COAP_LAYER_SESSION].l_write = t_retry_write;
+    s->max_token_checked = COAP_EXT_T_CHECKED;
+    coap_register_response_handler(context, t_retry_response);
+    retry_ack_count = retry_response_count = 0;
+    request = coap_new_pdu(COAP_MESSAGE_CON, COAP_REQUEST_CODE_GET, s);
+    CU_ASSERT_PTR_NOT_NULL(request);
+    if (!request)
+      goto cleanup;
+    CU_ASSERT(coap_add_token(request, 1, &token));
+    mid = coap_send(s, request);
+    CU_ASSERT(mid != COAP_INVALID_MID);
+    if (is_ack) {
+      error[0] = 0x61;
+      error[2] = (uint8_t)(mid >> 8);
+      error[3] = (uint8_t)mid;
+    } else {
+      uint8_t unknown[12] = { 0x40, COAP_RESPONSE_CODE(503), 0x45, 0x67 };
+      uint8_t long_delay[] = { 0x41, COAP_RESPONSE_CODE(503), 0x45, 0x68, 0xe0,
+                               0xd4, 0x01, 0xff, 0xff, 0xff, 0xff
+                             };
+      size_t token_len;
+
+      ack[2] = (uint8_t)(mid >> 8);
+      ack[3] = (uint8_t)mid;
+      t_retry_dgram(context, s, ack, sizeof(ack));
+      CU_ASSERT_PTR_NOT_NULL(s->lg_crcv);
+      if (!s->lg_crcv)
+        goto cleanup;
+      token_len = coap_encode_var_safe8(unknown + 5, sizeof(unknown) - 5,
+                                        STATE_TOKEN_BASE(s->lg_crcv->state_token));
+      unknown[4] = 0;
+      unknown[0] |= (uint8_t)(token_len + 1);
+      t_retry_dgram(context, s, unknown, token_len + 5);
+      CU_ASSERT_EQUAL(retry_response_count, 1);
+      CU_ASSERT_EQUAL(retry_ack_count, 1);
+      CU_ASSERT_PTR_NULL(context->sendqueue);
+      retry_ack_count = retry_response_count = 0;
+      t_retry_dgram(context, s, long_delay, sizeof(long_delay));
+      CU_ASSERT_EQUAL(retry_response_count, 1);
+      CU_ASSERT_EQUAL(retry_ack_count, 1);
+      CU_ASSERT_PTR_NULL(context->sendqueue);
+      retry_ack_count = retry_response_count = 0;
+    }
+    t_retry_dgram(context, s, error, sizeof(error));
+    CU_ASSERT_EQUAL(retry_ack_count, 0);
+    CU_ASSERT_EQUAL(retry_response_count, 0);
+    CU_ASSERT_PTR_NOT_NULL(context->sendqueue);
+    if (!context->sendqueue)
+      goto cleanup;
+    CU_ASSERT_EQUAL(context->sendqueue->timeout, 60 * COAP_TICKS_PER_SECOND);
+cleanup:
+    if (s)
+      coap_session_release(s);
+    coap_free_context(context);
+  }
+}
+
 #if !COAP_DISABLE_TCP
 static ssize_t
 t_capture_pdu(coap_session_t *s, const uint8_t *data, size_t len) {
@@ -2120,6 +2351,8 @@ t_init_session_tests(void) {
   SESSION_TEST(suite, t_session5);
   SESSION_TEST(suite, t_session_malformed_request);
   SESSION_TEST(suite, t_session_max_transmit_time);
+  SESSION_TEST(suite, t_session_separate_retry);
+  SESSION_TEST(suite, t_session_retry_non_and_ack);
   SESSION_TEST(suite, t_io_next_timeout_wrap);
   SESSION_TEST(suite, t_session_ping_rst_wrap);
   SESSION_TEST(suite, t_session_mcast_con_dropped);
