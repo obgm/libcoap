@@ -289,6 +289,7 @@ struct coap_session_t {
   coap_bin_const_t *echo;         /**< Echo value to send with next request */
   coap_mid_t last_resp_mid;       /**< The last response mid that has been
                                        been processed */
+  uint8_t last_resp_ack;          /**< Set if last_resp_mid came in an ACK */
   coap_response_t last_con_handler_res; /**< The result of calling the response handler
                                        of the last CON */
 #if COAP_SERVER_SUPPORT

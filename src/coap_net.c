@@ -5360,8 +5360,13 @@ handle_response(coap_context_t *context, coap_session_t *session,
 
   /* Check for message duplication */
   if (COAP_PROTO_NOT_RELIABLE(session->proto)) {
+    /* The mid of an ACK is from this endpoint, that of a CON or NON from the peer */
+    uint8_t is_ack = rcvd->type == COAP_MESSAGE_ACK;
+    int repeated = rcvd->mid == session->last_resp_mid &&
+                   is_ack == session->last_resp_ack;
+
     if (rcvd->type == COAP_MESSAGE_CON) {
-      if (rcvd->mid == session->last_resp_mid) {
+      if (repeated) {
         /* Duplicate response: send ACK/RST, but don't process */
         if (session->last_con_handler_res == COAP_RESPONSE_OK)
           coap_send_ack_lkd(session, rcvd);
@@ -5373,12 +5378,13 @@ handle_response(coap_context_t *context, coap_session_t *session,
                (rcvd->type == COAP_MESSAGE_NON &&
                 !(session->sock.flags & COAP_SOCKET_MULTICAST))) {
       /* Different servers can use the same mid when responding to multicast */
-      if (rcvd->mid == session->last_resp_mid) {
+      if (repeated) {
         /* Duplicate response */
         return;
       }
     }
     session->last_resp_mid = rcvd->mid;
+    session->last_resp_ack = is_ack;
   }
   /* Check to see if checking out extended token support */
   if (session->max_token_checked == COAP_EXT_T_CHECKING &&

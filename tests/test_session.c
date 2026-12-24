@@ -1387,6 +1387,41 @@ done:
   }
 }
 
+/*
+ * The mid of a response in an ACK was chosen by this endpoint, that of a NON or
+ * CON response by the peer. So one is never a repeat of the other.
+ */
+static void
+t_session_response_mid_of_each_endpoint(void) {
+  /* ACK, NON, the NON again, ACK, CON, the CON again: 0x1234 in all */
+  static const uint8_t first[] = { 0x61, 0x51, 0x51, 0x61, 0x41, 0x41 };
+  static const unsigned int handled[] = { 1, 2, 2, 3, 4, 4 };
+  uint8_t rsp[] = { 0, 0x45, 0x12, 0x34, 0x5a, 0xff, 'x' };
+  coap_context_t *l_ctx = coap_new_context(NULL);
+  coap_session_t *l_session;
+  coap_address_t addr;
+  size_t i;
+
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(l_ctx);
+  coap_register_response_handler(l_ctx, non_same_mid_response_handler);
+  coap_address_init(&addr);
+  addr.size = sizeof(struct sockaddr_in6);
+  addr.addr.sin6.sin6_family = AF_INET6;
+  addr.addr.sin6.sin6_addr = in6addr_loopback;
+  addr.addr.sin6.sin6_port = htons(20006);
+  l_session = coap_new_client_session(l_ctx, NULL, &addr, COAP_PROTO_UDP);
+  CU_ASSERT_PTR_NOT_NULL(l_session);
+  non_same_mid_responses = 0;
+  for (i = 0; l_session && i < sizeof(first); i++) {
+    rsp[0] = first[i];
+    coap_lock_lock(break);
+    coap_handle_dgram(l_ctx, l_session, rsp, sizeof(rsp));
+    coap_lock_unlock();
+    CU_ASSERT(non_same_mid_responses == handled[i]);
+  }
+  coap_free_context(l_ctx);
+}
+
 #if COAP_SERVER_SUPPORT
 static unsigned int keepalive_failures;
 
@@ -2246,6 +2281,7 @@ t_init_session_tests(void) {
   SESSION_TEST(suite, t_session6);
   SESSION_TEST(suite, t_session_non_response_same_mid);
   SESSION_TEST(suite, t_session_send_fail_deferred);
+  SESSION_TEST(suite, t_session_response_mid_of_each_endpoint);
 #if COAP_SERVER_SUPPORT && COAP_WITH_OBSERVE_PERSIST && (defined(_WIN32) || defined(HAVE_UNISTD_H))
   SESSION_TEST(suite, t_persist_observe_counter_updates);
 #endif
