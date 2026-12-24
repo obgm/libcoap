@@ -1830,6 +1830,18 @@ t_pdu_tests_remove(void) {
   return 0;
 }
 
+/* Two OSCORE (option 9) options: non-repeatable, so the PDU must be rejected */
+static void
+t_parse_pdu_duplicate_oscore(void) {
+  uint8_t teststr[] = { 0x40, 0x01, 0x00, 0x01,
+                        0x91, 0x01,
+                        0x01, 0x02 };
+  int result;
+
+  result = coap_pdu_parse(COAP_PROTO_UDP, teststr, sizeof(teststr), pdu);
+  CU_ASSERT(result == 0);
+}
+
 CU_pSuite
 t_init_pdu_tests(void) {
   CU_pSuite suite[2];
@@ -1860,6 +1872,7 @@ t_init_pdu_tests(void) {
   PDU_TEST(suite[0], t_parse_pdu10);
   PDU_TEST(suite[0], t_parse_pdu_elective_option_length);
   PDU_TEST(suite[0], t_parse_pdu_signaling_elective_option);
+  PDU_TEST(suite[0], t_parse_pdu_duplicate_oscore);
   PDU_TEST(suite[0], t_parse_pdu11);
   PDU_TEST(suite[0], t_parse_pdu12);
   PDU_TEST(suite[0], t_parse_pdu13);

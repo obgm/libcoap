@@ -1515,6 +1515,7 @@ coap_pdu_parse_opt(coap_pdu_t *pdu, coap_opt_filter_t *error_opts) {
 #if (COAP_MAX_LOGGING_LEVEL >= _COAP_LOG_WARN)
       coap_opt_t *opt_last = opt;
 #endif
+      coap_option_num_t prev_opt = pdu->max_opt;
       size_t optsize = next_option_safe(&opt, &length, &pdu->max_opt);
       uint32_t len;
       const uint8_t *opt_val;
@@ -1553,6 +1554,19 @@ coap_pdu_parse_opt(coap_pdu_t *pdu, coap_opt_filter_t *error_opts) {
           coap_option_filter_set(error_opts, pdu->max_opt);
           good = 0;
         }
+      } else if (pdu->max_opt == COAP_OPTION_OSCORE &&
+                 prev_opt == COAP_OPTION_OSCORE) {
+        /*
+         * RFC 7252 Section 5.4.5: a supernumerary occurrence of a
+         * non-repeatable option is treated as an unrecognized option.
+         * OSCORE (option 9) is critical, so the message is rejected.
+         */
+        coap_log_warn("coap_pdu_parse: %d.%02d: offset %u duplicate "
+                      "OSCORE option\n",
+                      pdu->code >> 5, pdu->code & 0x1F,
+                      (int)(opt_last - pdu->token - pdu->e_token_length));
+        coap_option_filter_set(error_opts, pdu->max_opt);
+        good = 0;
       }
     }
 
