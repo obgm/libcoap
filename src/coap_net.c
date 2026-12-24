@@ -5509,9 +5509,15 @@ coap_dispatch_pdu(coap_context_t *context, coap_session_t *session,
      * been lost, so we need to stop retransmitting requests with the
      * same token. Matching on token potentially containing ext length bytes.
      */
-    /* find message token in sendqueue to stop retransmission */
+    /*
+     * find message token in sendqueue to stop retransmission.  Use the token
+     * as received: after an OSCORE re-send for Echo (RFC8613 B.1.2), the
+     * decrypted PDU carries the application's token instead.
+     */
     if (pdu->code != 0)
-      coap_remove_from_queue_token(&context->sendqueue, session, &pdu->actual_token, &sent);
+      coap_remove_from_queue_token(&context->sendqueue, session,
+                                   orig_pdu ? &orig_pdu->actual_token : &pdu->actual_token,
+                                   &sent);
 
     /* check for oscore issue or unknown critical options in non-signaling messages */
     if (oscore_invalid ||
