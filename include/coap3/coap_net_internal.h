@@ -108,6 +108,8 @@ struct coap_context_t {
   thread_t *selecting_thread;
 #endif /* RIOT_VERSION */
 #if COAP_OSCORE_SUPPORT
+  coap_opt_filter_t oscore_e_options; /**< options registered by the
+                                           application as OSCORE Class E */
   struct oscore_ctx_t *p_osc_ctx; /**< primary oscore context  */
   coap_oscore_find_handler_t oscore_find_cb; /**< Optional override for oscore_find_context() */
   coap_oscore_update_seq_num_handler_t
@@ -692,6 +694,18 @@ int coap_join_mcast_group_intf_lkd(coap_context_t *ctx,
  * @param number  The option number to register.
  */
 void coap_register_option_lkd(coap_context_t *context, coap_option_num_t number);
+
+/**
+ * Registers the option number @p number with the given context object
+ * @p context and marks it as an OSCORE Class E option.
+ *
+ * Note: This function must be called in the locked state.
+ *
+ * @param context The context to use.
+ * @param number  The option number to register.
+ */
+void coap_register_option_is_oscore_e_lkd(coap_context_t *context,
+                                          coap_option_num_t number);
 
 /**
  * Set the context's default PKI information for a server.

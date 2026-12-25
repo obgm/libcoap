@@ -6043,6 +6043,22 @@ coap_register_option_lkd(coap_context_t *ctx, coap_option_num_t type) {
   coap_option_filter_set(&ctx->known_options, type);
 }
 
+COAP_API void
+coap_register_option_is_oscore_e(coap_context_t *ctx, coap_option_num_t type) {
+  coap_lock_lock(return);
+  coap_register_option_is_oscore_e_lkd(ctx, type);
+  coap_lock_unlock();
+}
+
+void
+coap_register_option_is_oscore_e_lkd(coap_context_t *ctx,
+                                     coap_option_num_t type) {
+  coap_register_option_lkd(ctx, type);
+#if COAP_OSCORE_SUPPORT
+  coap_option_filter_set(&ctx->oscore_e_options, type);
+#endif /* COAP_OSCORE_SUPPORT */
+}
+
 #if COAP_SERVER_SUPPORT
 void
 coap_mcast_per_resource(coap_context_t *context) {
