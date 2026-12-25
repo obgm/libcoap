@@ -668,6 +668,19 @@ coap_oscore_new_pdu_encrypted_lkd(coap_session_t *session,
   /* Copy across the Outer/Inner Options to respective PDUs */
   coap_option_iterator_init(pdu, &opt_iter, COAP_OPT_ALL);
   while ((option = coap_option_next(&opt_iter))) {
+    if (coap_option_filter_get(&session->context->oscore_e_options,
+                               opt_iter.number) > 0) {
+      /*
+       * Registered by the application with
+       * coap_register_option_is_oscore_e() as Class E, so Inner only.
+       */
+      if (!coap_insert_option(plain_pdu,
+                              opt_iter.number,
+                              coap_opt_length(option),
+                              coap_opt_value(option)))
+        goto error;
+      continue;
+    }
     switch ((coap_code_opt_num_t)opt_iter.number) {
     case COAP_OPTION_URI_HOST:
     case COAP_OPTION_URI_PORT:
@@ -1167,6 +1180,15 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
    */
   coap_option_iterator_init(pdu, &opt_iter, COAP_OPT_ALL);
   while ((opt = coap_option_next(&opt_iter))) {
+    if (coap_option_filter_get(&session->context->oscore_e_options,
+                               opt_iter.number) > 0) {
+      /*
+       * Registered by the application with
+       * coap_register_option_is_oscore_e() as Class E, so the Outer
+       * instance of it is discarded.
+       */
+      continue;
+    }
     switch ((coap_code_opt_num_t)opt_iter.number) {
     /* 'E' options skipped */
     case COAP_OPTION_IF_MATCH:
@@ -1192,6 +1214,12 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
     case COAP_OPTION_RTAG:
     /* OSCORE does not get copied across */
     case COAP_OPTION_OSCORE:
+    /*
+     * RFC8613 4.1 makes an option that is unknown, or for which OSCORE
+     * processing is not defined, Class E, so an Outer instance of it is
+     * dropped here like any other 'E' option.
+     */
+    default:
       break;
     /* 'U' options included */
     case COAP_OPTION_URI_HOST:
@@ -1200,7 +1228,6 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
     case COAP_OPTION_EDHOC:
     case COAP_OPTION_PROXY_URI:
     case COAP_OPTION_PROXY_SCHEME:
-    default:
       if (!coap_add_option_internal(decrypt_pdu,
                                     opt_iter.number,
                                     coap_opt_length(opt),

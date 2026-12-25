@@ -228,6 +228,25 @@ COAP_API void coap_register_option(coap_context_t *context,
                                    coap_option_num_t number);
 
 /**
+ * Registers the option number @p number with the given context object
+ * @p context and marks it as an OSCORE Class E option (RFC8613 4.1).
+ *
+ * This is coap_register_option() for an option that has to be protected by
+ * OSCORE.  The option is carried in the Inner (encrypted) message when a PDU
+ * is sent, and an Outer (unprotected) instance of it is discarded on receipt
+ * as per RFC8613 8.2/8.4 Step 1.
+ *
+ * An option that libcoap does not know about is treated as Class E anyway, so
+ * this only needs to be called where the option also has to be registered, or
+ * where the option is one that libcoap otherwise handles as Class U.
+ *
+ * @param context The context to use.
+ * @param number  The option number to register.
+ */
+COAP_API void coap_register_option_is_oscore_e(coap_context_t *context,
+                                               coap_option_num_t number);
+
+/**
  * Creates a new coap_context_t object that will hold the CoAP stack status.
  */
 coap_context_t *coap_new_context(const coap_address_t *listen_addr);

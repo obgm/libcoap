@@ -263,6 +263,7 @@ global:
   coap_register_handler;
   coap_register_nack_handler;
   coap_register_option;
+  coap_register_option_is_oscore_e;
   coap_register_ping_handler;
   coap_register_pong_handler;
   coap_register_proxy_response_handler;
