@@ -934,13 +934,12 @@ coap_proxy_call_response_handler(coap_session_t *session, const coap_pdu_t *sent
       goto failed;
     }
   }
-  coap_lock_callback_ret_release(fwd_pdu,
-                                 session->context->proxy_response_cb(session,
-                                     sent,
-                                     resp_pdu,
-                                     proxy_req->cache_key),
-                                 /* context is being freed off */
-                                 goto failed);
+  /* Need to stay locked as proxy_req is still used by the caller */
+  coap_lock_callback_ret(fwd_pdu,
+                         session->context->proxy_response_cb(session,
+                                                             sent,
+                                                             resp_pdu,
+                                                             proxy_req->cache_key));
   if (fwd_pdu) {
     ret = COAP_RESPONSE_OK;
     if (coap_send_lkd(session, fwd_pdu) == COAP_INVALID_MID) {
@@ -1509,6 +1508,7 @@ coap_proxy_process_incoming(coap_session_t *session,
   coap_opt_t *option;
   coap_opt_iterator_t opt_iter;
   coap_response_t ret = COAP_RESPONSE_FAIL;
+  coap_proxy_cache_t *proxy_cache;
   coap_bin_const_t token;
   int can_cache = 0;
 
@@ -1531,7 +1531,6 @@ coap_proxy_process_incoming(coap_session_t *session,
 
   /* See if we are doing proxy caching */
   if (can_cache && obs_opt) {
-    coap_proxy_cache_t *proxy_cache;
     coap_cache_key_t *cache_key_l;
     coap_tick_t now;
     uint64_t expire;
@@ -1634,12 +1633,20 @@ coap_proxy_process_incoming(coap_session_t *session,
     goto finish;
   }
 cache_fail:
-  coap_proxy_log_entry(proxy_req->incoming, proxy_req->pdu, proxy_req->token_used,  "rspn");
-  token = coap_pdu_get_token(proxy_req->pdu);
-  ret = coap_proxy_call_response_handler(proxy_req->incoming, proxy_req->pdu,
-                                         rcvd, &token, proxy_req, 0, 0);
-  if (!obs_opt)
+  proxy_cache = proxy_req->proxy_cache;
+  do {
+    coap_proxy_log_entry(proxy_req->incoming, proxy_req->pdu, proxy_req->token_used,  "rspn");
+    token = coap_pdu_get_token(proxy_req->pdu);
+    if (coap_proxy_call_response_handler(proxy_req->incoming, proxy_req->pdu,
+                                         rcvd, &token, proxy_req, 0, 0) == COAP_RESPONSE_OK) {
+      ret = COAP_RESPONSE_OK;
+    }
+    if (obs_opt)
+      break;
     coap_proxy_del_req(proxy_entry, proxy_req);
+    /* The observation has ended for everyone sharing it */
+    LL_SEARCH_SCALAR(proxy_entry->proxy_req, proxy_req, proxy_cache, proxy_cache);
+  } while (proxy_cache && proxy_req);
 
 finish:
   if (ret == COAP_RESPONSE_FAIL) {
