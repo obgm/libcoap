@@ -4941,6 +4941,10 @@ handle_response(coap_context_t *context, coap_session_t *session,
     return;
   }
 
+  /* This may be a block that is not passed on to the application */
+  if (COAP_RESPONSE_CLASS(rcvd->code) == 2)
+    coap_reset_doing_first(session);
+
   if (session->block_mode & COAP_BLOCK_USE_LIBCOAP) {
     /* See if need to send next block to server */
     if (coap_handle_response_send_block(session, sent, rcvd)) {
