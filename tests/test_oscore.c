@@ -3445,6 +3445,188 @@ fail:
 }
 #endif /* COAP_CLIENT_SUPPORT */
 
+/*
+ * RFC8613 4.1 makes an option that is unknown to the endpoint Class E, so
+ * RFC8613 8.2 Step 1 has to discard an Outer instance of it.
+ */
+static void
+t_oscore_outer_unknown_option(void) {
+  static const char conf_data[] =
+      "master_secret,hex,\"0102030405060708090a0b0c0d0e0f10\"\n"
+      "master_salt,hex,\"9e7ca92223786340\"\n"
+      "sender_id,hex,\"01\"\n"
+      "recipient_id,hex,\"\"\n";
+  /*
+   * The C.4 protected request with an extra Outer option 24 (elective,
+   * safe to forward, not known to libcoap) carrying 0xaa added after the
+   * OSCORE option.  The ciphertext is unchanged as Outer options are not
+   * part of the AAD.
+   */
+  static const uint8_t protected_coap_request[] = {
+    0x44, 0x02, 0x5d, 0x1f, 0x00, 0x00, 0x39, 0x74,
+    0x39, 0x6c, 0x6f, 0x63, 0x61, 0x6c, 0x68, 0x6f,
+    0x73, 0x74, 0x62, 0x09, 0x14, 0xd1, 0x02, 0xaa,
+    0xff, 0x61, 0x2f, 0x10, 0x92, 0xf1, 0x77, 0x6f,
+    0x1c, 0x16, 0x68, 0xb3, 0x82, 0x5e
+  };
+  static const uint8_t unprotected_coap_request[] = {
+    0x44, 0x01, 0x5d, 0x1f, 0x00, 0x00, 0x39, 0x74,
+    0x39, 0x6c, 0x6f, 0x63, 0x61, 0x6c, 0x68, 0x6f,
+    0x73, 0x74, 0x83, 0x74, 0x76, 0x31
+  };
+  const coap_str_const_t conf = { sizeof(conf_data)-1,
+                                  (const uint8_t *)conf_data
+                                };
+  coap_oscore_conf_t *oscore_conf;
+  coap_opt_iterator_t opt_iter;
+  int result;
+  coap_pdu_t *incoming_pdu = coap_pdu_init(0, 0, 0, COAP_DEFAULT_MTU);
+  coap_pdu_t *osc_pdu = NULL;
+  coap_session_t *session = NULL;
+
+  FailIf_CU_ASSERT_PTR_NOT_NULL(incoming_pdu);
+
+  oscore_conf = coap_new_oscore_conf(conf, NULL, NULL, 0);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(oscore_conf);
+  coap_context_oscore_server(ctx, oscore_conf);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(ctx->p_osc_ctx);
+
+  result = coap_pdu_parse(COAP_PROTO_UDP, protected_coap_request,
+                          sizeof(protected_coap_request), incoming_pdu);
+  CU_ASSERT(result > 0);
+  CU_ASSERT_PTR_NOT_NULL(coap_check_option(incoming_pdu, 24, &opt_iter));
+
+  session = coap_malloc_type(COAP_SESSION, sizeof(coap_session_t));
+  FailIf_CU_ASSERT_PTR_NOT_NULL(session);
+  memset(session, 0, sizeof(coap_session_t));
+  session->context = ctx;
+  session->proto = COAP_PROTO_UDP;
+  session->type = COAP_SESSION_TYPE_SERVER;
+  session->recipient_ctx = ctx->p_osc_ctx->recipient_chain;
+  session->recipient_ctx->initial_state = 0;
+
+  osc_pdu = coap_oscore_decrypt_pdu(session, incoming_pdu);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(osc_pdu);
+  /* Option 24 came in unprotected, so it must not be in the request */
+  CU_ASSERT_PTR_NULL(coap_check_option(osc_pdu, 24, &opt_iter));
+  result = coap_pdu_encode_header(osc_pdu, session->proto);
+  CU_ASSERT(result != 0);
+  CU_ASSERT(osc_pdu->hdr_size + osc_pdu->used_size ==
+            sizeof(unprotected_coap_request));
+  result = memcmp(&osc_pdu->token[-osc_pdu->hdr_size],
+                  unprotected_coap_request,
+                  osc_pdu->hdr_size + osc_pdu->used_size);
+  CU_ASSERT(result == 0);
+
+fail:
+  oscore_free_contexts(ctx);
+  coap_delete_pdu(incoming_pdu);
+  coap_delete_pdu(osc_pdu);
+  oscore_delete_server_associations(session);
+  coap_free(session);
+}
+
+/*
+ * An option registered with coap_register_option_is_oscore_e() is Class E, so
+ * it has to be carried in the Inner message and not in the Outer one.
+ */
+static void
+t_oscore_registered_e_option(void) {
+  static const char client_conf_data[] =
+      "master_secret,hex,\"0102030405060708090a0b0c0d0e0f10\"\n"
+      "master_salt,hex,\"9e7ca92223786340\"\n"
+      "sender_id,hex,\"\"\n"
+      "recipient_id,hex,\"01\"\n";
+  static const char server_conf_data[] =
+      "master_secret,hex,\"0102030405060708090a0b0c0d0e0f10\"\n"
+      "master_salt,hex,\"9e7ca92223786340\"\n"
+      "sender_id,hex,\"01\"\n"
+      "recipient_id,hex,\"\"\n";
+  static const uint8_t token[] = { 0x39, 0x74 };
+  static const uint8_t opt_value[] = { 0xaa };
+  const coap_str_const_t client_conf = { sizeof(client_conf_data)-1,
+                                         (const uint8_t *)client_conf_data
+                                       };
+  const coap_str_const_t server_conf = { sizeof(server_conf_data)-1,
+                                         (const uint8_t *)server_conf_data
+                                       };
+  coap_oscore_conf_t *oscore_conf;
+  coap_context_t *server_ctx = NULL;
+  coap_session_t *client = NULL;
+  coap_session_t *server = NULL;
+  coap_pdu_t *pdu = NULL;
+  coap_pdu_t *osc_pdu = NULL;
+  coap_pdu_t *plain_pdu = NULL;
+  coap_opt_iterator_t opt_iter;
+  coap_opt_t *option;
+
+  oscore_conf = coap_new_oscore_conf(client_conf, NULL, NULL, 20);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(oscore_conf);
+  coap_context_oscore_server(ctx, oscore_conf);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(ctx->p_osc_ctx);
+
+  server_ctx = coap_new_context(NULL);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(server_ctx);
+  oscore_conf = coap_new_oscore_conf(server_conf, NULL, NULL, 100);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(oscore_conf);
+  coap_context_oscore_server(server_ctx, oscore_conf);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(server_ctx->p_osc_ctx);
+
+  /* Option 24 is not known to libcoap, both ends make it Class E */
+  coap_register_option_is_oscore_e(ctx, 24);
+  coap_register_option_is_oscore_e(server_ctx, 24);
+
+  client = coap_malloc_type(COAP_SESSION, sizeof(coap_session_t));
+  FailIf_CU_ASSERT_PTR_NOT_NULL(client);
+  memset(client, 0, sizeof(coap_session_t));
+  client->context = ctx;
+  client->proto = COAP_PROTO_UDP;
+  client->type = COAP_SESSION_TYPE_CLIENT;
+  client->recipient_ctx = ctx->p_osc_ctx->recipient_chain;
+
+  server = coap_malloc_type(COAP_SESSION, sizeof(coap_session_t));
+  FailIf_CU_ASSERT_PTR_NOT_NULL(server);
+  memset(server, 0, sizeof(coap_session_t));
+  server->context = server_ctx;
+  server->proto = COAP_PROTO_UDP;
+  server->type = COAP_SESSION_TYPE_SERVER;
+  server->recipient_ctx = server_ctx->p_osc_ctx->recipient_chain;
+  server->recipient_ctx->initial_state = 0;
+
+  pdu = coap_pdu_init(COAP_MESSAGE_CON, COAP_REQUEST_CODE_GET, 1,
+                      COAP_DEFAULT_MTU);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(pdu);
+  CU_ASSERT(coap_add_token(pdu, sizeof(token), token));
+  CU_ASSERT(coap_add_option(pdu, 24, sizeof(opt_value), opt_value));
+
+  osc_pdu = coap_oscore_new_pdu_encrypted(client, pdu, NULL, 0);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(osc_pdu);
+  /* Not sent in the clear */
+  CU_ASSERT_PTR_NULL(coap_check_option(osc_pdu, 24, &opt_iter));
+
+  coap_lock_lock(goto fail);
+  plain_pdu = coap_oscore_decrypt_pdu(server, osc_pdu);
+  coap_lock_unlock();
+  FailIf_CU_ASSERT_PTR_NOT_NULL(plain_pdu);
+  /* Came across as an Inner option */
+  option = coap_check_option(plain_pdu, 24, &opt_iter);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(option);
+  CU_ASSERT(coap_opt_length(option) == sizeof(opt_value));
+  CU_ASSERT(memcmp(coap_opt_value(option), opt_value,
+                   sizeof(opt_value)) == 0);
+
+fail:
+  coap_delete_pdu(pdu);
+  coap_delete_pdu(osc_pdu);
+  coap_delete_pdu(plain_pdu);
+  oscore_delete_server_associations(client);
+  coap_free(client);
+  oscore_delete_server_associations(server);
+  coap_free(server);
+  oscore_free_contexts(ctx);
+  coap_free_context(server_ctx);
+}
+
 /************************************************************************
  ** initialization
  ************************************************************************/
@@ -3502,6 +3684,8 @@ t_init_oscore_tests(void) {
     OSCORE_TEST(t_oscore_observe_rst);
 #endif /* COAP_CLIENT_SUPPORT */
     OSCORE_TEST(t_oscore_short_ciphertext_rollback);
+    OSCORE_TEST(t_oscore_outer_unknown_option);
+    OSCORE_TEST(t_oscore_registered_e_option);
 
     OSCORE_TEST(t_convert_1);
 
