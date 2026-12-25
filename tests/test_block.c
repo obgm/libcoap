@@ -1025,6 +1025,138 @@ t_block_restart_large_fetch(void) {
   check_restart_large_fetch(1);
 }
 
+#if COAP_OSCORE_SUPPORT
+static uint8_t held_large_body[4000];
+static uint8_t held_first_answered;
+static unsigned int held_answers;
+
+static coap_response_t
+held_response_handler(coap_session_t *session COAP_UNUSED,
+                      const coap_pdu_t *sent COAP_UNUSED,
+                      const coap_pdu_t *received,
+                      const coap_mid_t mid COAP_UNUSED) {
+  if (held_answers++ == 0)
+    held_first_answered = coap_pdu_get_token(received).s[0];
+  return COAP_RESPONSE_OK;
+}
+
+static void
+held_large_handler(coap_resource_t *resource, coap_session_t *session,
+                   const coap_pdu_t *request, const coap_string_t *query,
+                   coap_pdu_t *response) {
+  if (coap_pdu_get_code(request) == COAP_REQUEST_CODE_PUT) {
+    coap_pdu_set_code(response, COAP_RESPONSE_CODE(204));
+    return;
+  }
+  coap_pdu_set_code(response, COAP_RESPONSE_CODE(205));
+  coap_add_data_large_response(resource, session, request, response, query,
+                               COAP_MEDIATYPE_APPLICATION_OCTET_STREAM, -1, 0,
+                               sizeof(held_large_body), held_large_body, NULL,
+                               NULL);
+}
+
+static void
+held_small_handler(coap_resource_t *resource COAP_UNUSED,
+                   coap_session_t *session COAP_UNUSED,
+                   const coap_pdu_t *request COAP_UNUSED,
+                   const coap_string_t *query COAP_UNUSED,
+                   coap_pdu_t *response) {
+  coap_pdu_set_code(response, COAP_RESPONSE_CODE(205));
+}
+
+/*
+ * With OSCORE, the requests after the first one are held back until the server
+ * has responded. The first block of a response, or the 2.31 for the first block
+ * of the request, is such a response as well.
+ */
+static void
+check_held_request(coap_pdu_code_t method) {
+  static const char c_conf_data[] =
+      "master_secret,hex,\"0102030405060708090a0b0c0d0e0f10\"\n"
+      "sender_id,hex,\"01\"\n"
+      "recipient_id,hex,\"02\"\n";
+  static const char s_conf_data[] =
+      "master_secret,hex,\"0102030405060708090a0b0c0d0e0f10\"\n"
+      "sender_id,hex,\"02\"\n"
+      "recipient_id,hex,\"01\"\n"
+      "rfc8613_b_1_2,bool,false\n";
+  const coap_str_const_t c_conf = { sizeof(c_conf_data) - 1,
+                                    (const uint8_t *)c_conf_data
+                                  };
+  const coap_str_const_t s_conf = { sizeof(s_conf_data) - 1,
+                                    (const uint8_t *)s_conf_data
+                                  };
+  coap_context_t *sctx = coap_new_context(NULL);
+  coap_context_t *cctx = coap_new_context(NULL);
+  coap_endpoint_t *endpoint = NULL;
+  coap_session_t *session = NULL;
+  coap_resource_t *large, *small;
+  coap_address_t addr;
+  coap_pdu_t *pdu;
+  uint8_t token;
+  int i;
+
+  held_answers = 0;
+  coap_address_init(&addr);
+  addr.size = sizeof(struct sockaddr_in6);
+  addr.addr.sin6.sin6_family = AF_INET6;
+  addr.addr.sin6.sin6_addr = in6addr_loopback;
+  if (sctx && cctx) {
+    coap_context_set_block_mode(sctx, COAP_BLOCK_USE_LIBCOAP | COAP_BLOCK_SINGLE_BODY);
+    coap_context_set_block_mode(cctx, COAP_BLOCK_USE_LIBCOAP | COAP_BLOCK_SINGLE_BODY);
+    coap_register_response_handler(cctx, held_response_handler);
+    large = coap_resource_init(coap_make_str_const("l"), 0);
+    coap_register_handler(large, COAP_REQUEST_GET, held_large_handler);
+    coap_register_handler(large, COAP_REQUEST_PUT, held_large_handler);
+    coap_add_resource(sctx, large);
+    small = coap_resource_init(coap_make_str_const("s"), 0);
+    coap_register_handler(small, COAP_REQUEST_GET, held_small_handler);
+    coap_add_resource(sctx, small);
+    CU_ASSERT(coap_context_oscore_server(sctx, coap_new_oscore_conf(s_conf, NULL,
+                                         NULL, 0)));
+    endpoint = coap_new_endpoint(sctx, &addr, COAP_PROTO_UDP);
+  }
+  if (endpoint)
+    session = coap_new_client_session_oscore(cctx, NULL, &endpoint->bind_addr,
+                                             COAP_PROTO_UDP,
+                                             coap_new_oscore_conf(c_conf, NULL,
+                                                 NULL, 0));
+  CU_ASSERT_PTR_NOT_NULL(session);
+  for (token = 1; session && token <= 2; token++) {
+    pdu = coap_new_pdu(COAP_MESSAGE_CON, token == 1 ? method : COAP_REQUEST_CODE_GET,
+                       session);
+    CU_ASSERT_PTR_NOT_NULL(pdu);
+    if (!pdu)
+      break;
+    coap_add_token(pdu, 1, &token);
+    coap_add_option(pdu, COAP_OPTION_URI_PATH, 1,
+                    (const uint8_t *)(token == 1 ? "l" : "s"));
+    if (token == 1 && method == COAP_REQUEST_CODE_PUT)
+      CU_ASSERT(coap_add_data_large_request(session, pdu, sizeof(held_large_body),
+                                            held_large_body, NULL, NULL));
+    CU_ASSERT(coap_send(session, pdu) != COAP_INVALID_MID);
+  }
+  for (i = 0; session && i < 50 && held_answers < 2; i++) {
+    coap_io_process(sctx, 10);
+    coap_io_process(cctx, 10);
+  }
+  CU_ASSERT(held_answers == 2);
+  /* The body needs more blocks, so the small response is the first to come */
+  CU_ASSERT(held_first_answered == 2);
+
+  coap_free_context(cctx);
+  coap_free_context(sctx);
+}
+
+static void
+t_block_held_request(void) {
+  if (coap_oscore_is_supported()) {
+    check_held_request(COAP_REQUEST_CODE_GET);
+    check_held_request(COAP_REQUEST_CODE_PUT);
+  }
+}
+#endif /* COAP_OSCORE_SUPPORT */
+
 static coap_pdu_t *
 block1_request_payload(coap_session_t *s, coap_option_num_t opt, uint32_t blk,
                        size_t size1, const uint8_t *payload,
@@ -2204,6 +2336,9 @@ t_init_block_tests(void) {
   BLOCK_TEST(suite, t_block2_late_size_change);
   BLOCK_TEST(suite, t_block_restart_body);
   BLOCK_TEST(suite, t_block_restart_large_fetch);
+#if COAP_OSCORE_SUPPORT
+  BLOCK_TEST(suite, t_block_held_request);
+#endif /* COAP_OSCORE_SUPPORT */
   BLOCK_TEST(suite, t_block_echo_get_func);
   BLOCK_TEST(suite, t_block_cancel_observe_get_func);
   BLOCK_TEST(suite, t_block_large_app_block_num);
