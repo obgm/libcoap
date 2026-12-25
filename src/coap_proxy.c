@@ -802,6 +802,7 @@ coap_proxy_get_ongoing_session(coap_session_t *session,
       return NULL;
     }
   }
+  proxy_entry->ongoing->block_mode |= COAP_BLOCK_USE_LIBCOAP | COAP_BLOCK_SINGLE_BODY;
 
   return proxy_entry;
 }

@@ -435,6 +435,81 @@ t_proxy_dynamic_upstream(void) {
   coap_session_release(incoming);
 }
 
+static size_t t_proxy_body_len; /* Length of the last body passed downstream */
+
+static coap_pdu_t *
+t_proxy_record_body(coap_session_t *s COAP_UNUSED,
+                    const coap_pdu_t *sent COAP_UNUSED,
+                    coap_pdu_t *received,
+                    coap_cache_key_t *cache_key COAP_UNUSED) {
+  const uint8_t *data;
+
+  coap_get_data(received, &t_proxy_body_len, &data);
+  return received;
+}
+
+/* A block-wise upstream response is only passed on once it is complete. */
+static void
+t_proxy_upstream_blocks(void) {
+  static const uint8_t body[32] = { 'v' };
+  const char *host = "proxy.test";
+  coap_proxy_server_list_t servers = { 0 };
+  coap_context_t *proxy = coap_new_context(NULL);
+  coap_resource_t *resource;
+  coap_session_t *downstream;
+  coap_session_t *ongoing;
+  coap_pdu_t *request;
+  coap_pdu_t *ack = NULL;
+  uint8_t num;
+
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(proxy);
+  coap_register_proxy_response_handler(proxy, t_proxy_record_body);
+  resource = coap_resource_proxy_uri_init(NULL, 1, &host);
+  coap_add_resource(proxy, resource);
+  downstream = coap_new_client_session(proxy, NULL,
+                                       coap_session_get_addr_remote(session),
+                                       COAP_PROTO_UDP);
+  request = t_proxy_request("coap://[::1]/blocks");
+  if (downstream)
+    ack = coap_new_pdu(COAP_MESSAGE_ACK, 0, downstream);
+  CU_ASSERT(resource && request && ack);
+  servers.type = COAP_PROXY_FWD_DYNAMIC;
+  if (resource && request && ack) {
+    coap_pdu_set_type(request, COAP_MESSAGE_CON);
+    CU_ASSERT(coap_proxy_forward_request(downstream, request, ack, resource,
+                                         NULL, &servers));
+  }
+  ongoing = proxy->proxy_list ? proxy->proxy_list->ongoing : NULL;
+  CU_ASSERT(ongoing && ongoing->block_mode & COAP_BLOCK_SINGLE_BODY);
+  t_proxy_body_len = 0;
+  for (num = 0; num < 2 && ongoing && ongoing->block_mode & COAP_BLOCK_SINGLE_BODY; num++) {
+    const coap_pdu_t *sent = proxy->sendqueue ? proxy->sendqueue->pdu : NULL;
+    const uint8_t block = (uint8_t)(num << 4 | (num == 0) << 3);
+    coap_pdu_t *response;
+
+    CU_ASSERT_PTR_NOT_NULL(sent);
+    if (!sent)
+      break;
+    CU_ASSERT_EQUAL(t_proxy_body_len, 0);
+    response = coap_pdu_init(COAP_MESSAGE_ACK, COAP_RESPONSE_CODE_CONTENT, sent->mid, 64);
+    CU_ASSERT_PTR_NOT_NULL(response);
+    if (!response)
+      break;
+    coap_add_token(response, sent->actual_token.length, sent->actual_token.s);
+    coap_add_option(response, COAP_OPTION_BLOCK2, 1, &block);
+    coap_add_data(response, 16, &body[num * 16]);
+    coap_lock_lock(CU_FAIL_FATAL("cannot lock libcoap"));
+    coap_dispatch(proxy, ongoing, response);
+    coap_lock_unlock();
+    coap_delete_pdu(response);
+  }
+  CU_ASSERT_EQUAL(t_proxy_body_len, sizeof(body));
+  coap_delete_pdu(ack);
+  coap_delete_pdu(request);
+  coap_session_release(downstream);
+  coap_free_context(proxy);
+}
+
 /*
  * The forward proxy must hand the upstream transfer its own copy of the
  * request body, not the caller's buffer, because that buffer (the reassembled
@@ -583,6 +658,7 @@ t_init_proxy_tests(void) {
 #if COAP_PROXY_SUPPORT
   SESSION_TEST(suite, t_proxy_remove);
   SESSION_TEST(suite, t_proxy_dynamic_upstream);
+  SESSION_TEST(suite, t_proxy_upstream_blocks);
   SESSION_TEST(suite, t_proxy_body_copy);
   SESSION_TEST(suite, t_proxy_forward_etag);
   SESSION_TEST(suite, t_proxy_timeout_wrap);
