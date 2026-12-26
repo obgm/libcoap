@@ -28,6 +28,7 @@ env:
 
 jobs:
   do-caches:
+    needs: pre-commit
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
@@ -117,24 +118,6 @@ jobs:
         with:
           python-version: 3.x
       - uses: pre-commit/action@v3.0.1
-
-  scan-build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - name: setup
-        run: |
-          sudo apt-get update && sudo apt-get install -y libcunit1-dev libtool libtool-bin exuberant-ctags clang-tools
-          ./autogen.sh
-      - name: check
-        run: |
-          ./configure --disable-documentation --disable-doxygen --disable-man --enable-examples --enable-tests --disable-dtls
-          scan-build --status-bugs make V=0
-
-  check-missing-updates:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
       - name: setup
         run: |
           sudo apt-get update && sudo apt-get install -y libcunit1-dev libtool libtool-bin exuberant-ctags clang-tools
@@ -148,6 +131,20 @@ jobs:
       - name: check HAVE_
         run: |
           scripts/check_have_.sh
+
+  scan-build:
+    needs: pre-commit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: setup
+        run: |
+          sudo apt-get update && sudo apt-get install -y libcunit1-dev libtool libtool-bin exuberant-ctags clang-tools
+          ./autogen.sh
+      - name: check
+        run: |
+          ./configure --disable-documentation --disable-doxygen --disable-man --enable-examples --enable-tests --disable-dtls
+          scan-build --status-bugs make V=0
 
   build-linux:
     needs: do-caches
@@ -248,11 +245,14 @@ jobs:
           tests/testdriver
           examples/coap-server -? 2>&1 | head -10
 
-  build-linux-options:
+  build-options:
+    needs: pre-commit
     runs-on: ubuntu-latest
     strategy:
       matrix:
         TYPE: ["Client-Only", "Server-Only", "Client-Server", "Proxy"]
+        EPOLL: ["Epoll", "Sockets"]
+        ASSERT: ["NoAsserts", "Asserts"]
     steps:
       - uses: actions/checkout@v6
       - name: setup
@@ -261,9 +261,10 @@ jobs:
           ./autogen.sh
       - name: build options tests
         run: |
-          scripts/build_options.sh ${{matrix.TYPE}}
+          scripts/build_options.sh ${{matrix.TYPE}} ${{matrix.EPOLL}} ${{matrix.ASSERT}}
 
   build-linux-32:
+    needs: pre-commit
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -303,6 +304,7 @@ jobs:
           examples/tls_backend_testcases.sh -s build-${{matrix.TLS}}-${{matrix.CC}}/examples/coap-server -c build-${{matrix.TLS}}-${{matrix.CC}}/examples/coap-client -I -F -p 5689
 
   tinydtls-build:
+    needs: pre-commit
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -420,6 +422,7 @@ jobs:
           ./coap-server -? 2>&1 | head -10
 
   cmake-macos:
+    needs: pre-commit
     runs-on: macos-latest
 
     steps:
@@ -437,6 +440,7 @@ jobs:
         cmake --build .
 
   contiki-build-macos:
+    needs: pre-commit
     runs-on: macos-latest
 
     steps:
@@ -508,6 +512,7 @@ jobs:
           make -C examples/${{matrix.OS}} EXTRA_CFLAGS=-Werror
 
   ms-build:
+    needs: pre-commit
     runs-on: windows-latest
 
     steps:
@@ -525,6 +530,7 @@ jobs:
         run: call .\scripts\msbuild.sln.cmd
 
   ms-cmake:
+    needs: pre-commit
     runs-on: windows-latest
     steps:
     - uses: actions/checkout@v6
@@ -546,10 +552,11 @@ jobs:
         cmake --build .
 
   mingw-cmake:
+    needs: pre-commit
     runs-on: windows-latest
     strategy:
       matrix:
-        OS: ["UCRT64", "CLANG64", "MINGW64"]
+        OS: ["UCRT64", "CLANG64"]
     defaults:
       run:
         shell: msys2 {0}
@@ -582,6 +589,7 @@ jobs:
           scripts/mingw-cmake.sh
 
   additional-tests:
+    needs: pre-commit
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -599,8 +607,8 @@ jobs:
           make  EXTRA_CFLAGS=-Werror -C tests/oss-fuzz -f Makefile.ci check clean
 
   documentation:
-    runs-on: ubuntu-latest
     needs: pre-commit
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
         with:

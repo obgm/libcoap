@@ -1616,6 +1616,11 @@ if test "x$build_tcp" != "xno"; then
 else
     AC_MSG_RESULT([      build with TCP support         : "no"])
 fi
+if test "x$enable_assert" != "xno"; then
+    AC_MSG_RESULT([      build with assert() enabled    : "yes"])
+else
+    AC_MSG_RESULT([      build with assert() enabled    : "no"])
+fi
 if test "x$with_gnutls" = "xyes" -o "x$with_gnutls_auto" = "xyes"; then
     AC_MSG_RESULT([      build DTLS support             : "yes"])
     AC_MSG_RESULT([          -->  GnuTLS around         : "yes" (found GnuTLS $gnutls_version)])
