@@ -745,7 +745,7 @@ cert_verify_callback_mbedtls(void *data, mbedtls_x509_crt *crt,
                                                              *flags == 0,
                                                              setup_data->cn_call_back_arg));
     if (!ret) {
-      *flags |= MBEDTLS_X509_BADCERT_CN_MISMATCH;
+      *flags |= MBEDTLS_X509_BADCERT_OTHER;
     }
   }
   if (setup_data->cert_chain_validation &&

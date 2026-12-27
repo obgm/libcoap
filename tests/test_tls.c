@@ -1692,6 +1692,130 @@ finish:
   if (client_ctx)
     coap_free_context(client_ctx);
 }
+
+typedef struct {
+  int reject_leaf;
+  int leaf_calls;
+} t_tls_cn_cb_state_t;
+
+static int
+t_tls_cn_cb_verify(const char *cn COAP_UNUSED,
+                   const uint8_t *asn1_public_cert COAP_UNUSED,
+                   size_t asn1_length COAP_UNUSED,
+                   coap_session_t *session COAP_UNUSED,
+                   unsigned int depth,
+                   int validated COAP_UNUSED,
+                   void *arg) {
+  t_tls_cn_cb_state_t *st = (t_tls_cn_cb_state_t *)arg;
+
+  if (depth > 0)
+    return 1;
+  st->leaf_calls++;
+  return st->reject_leaf ? 0 : 1;
+}
+
+static void
+t_tls_cn_cb_run(int reject_leaf) {
+  coap_context_t *server_ctx = NULL;
+  coap_context_t *client_ctx = NULL;
+  coap_session_t *client_session = NULL;
+  coap_endpoint_t *endpoint;
+  coap_address_t listen_addr;
+  coap_address_t server_addr;
+  coap_dtls_pki_t spki;
+  coap_dtls_pki_t cpki;
+  t_tls_cn_cb_state_t cb_state;
+  unsigned int i;
+
+  server_ctx = coap_new_context(NULL);
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(server_ctx);
+  memset(&spki, 0, sizeof(spki));
+  spki.version = COAP_DTLS_PKI_SETUP_VERSION;
+  spki.verify_peer_cert = 0;
+  spki.allow_expired_certs = 1;
+  spki.allow_no_crl = 1;
+  t_tls_sni_set_key(&spki.pki_key, t_tls_sni_server_crt,
+                    t_tls_sni_server_key_pem);
+  CU_ASSERT(coap_context_set_pki(server_ctx, &spki) == 1);
+
+  t_tls_init_address(&listen_addr, 0);
+  endpoint = coap_new_endpoint(server_ctx, &listen_addr, COAP_PROTO_DTLS);
+  if (!endpoint) {
+    CU_ASSERT_PTR_NOT_NULL(endpoint);
+    goto finish;
+  }
+  coap_address_copy(&server_addr, &endpoint->bind_addr);
+
+  client_ctx = coap_new_context(NULL);
+  if (!client_ctx) {
+    CU_ASSERT_PTR_NOT_NULL(client_ctx);
+    goto finish;
+  }
+
+  memset(&cb_state, 0, sizeof(cb_state));
+  cb_state.reject_leaf = reject_leaf;
+  memset(&cpki, 0, sizeof(cpki));
+  cpki.version = COAP_DTLS_PKI_SETUP_VERSION;
+  cpki.verify_peer_cert = 1;
+  cpki.check_common_ca = 1;
+  cpki.allow_expired_certs = 1;
+  cpki.check_cert_revocation = 1;
+  cpki.allow_no_crl = 1;
+  cpki.allow_sni_cn_mismatch = 1;
+  cpki.validate_cn_call_back = t_tls_cn_cb_verify;
+  cpki.cn_call_back_arg = &cb_state;
+  t_tls_sni_set_key(&cpki.pki_key, t_tls_sni_client_crt,
+                    t_tls_sni_client_key_pem);
+
+  client_session = coap_new_client_session_pki3(client_ctx, NULL, &server_addr,
+                                                COAP_PROTO_DTLS, &cpki,
+                                                NULL, NULL, NULL);
+  if (!client_session) {
+    CU_ASSERT_PTR_NOT_NULL(client_session);
+    goto finish;
+  }
+
+  for (i = 0; i < 150; i++) {
+    t_tls_io_process_pair(server_ctx, client_ctx, 1, 5);
+    if (client_session->state == COAP_SESSION_STATE_ESTABLISHED ||
+        client_session->state == COAP_SESSION_STATE_NONE)
+      break;
+  }
+  if (reject_leaf) {
+    CU_ASSERT(cb_state.leaf_calls >= 1);
+    CU_ASSERT(client_session->state == COAP_SESSION_STATE_NONE);
+  } else {
+    CU_ASSERT(cb_state.leaf_calls >= 1);
+    CU_ASSERT(client_session->state == COAP_SESSION_STATE_ESTABLISHED);
+  }
+
+finish:
+  if (client_session)
+    coap_session_release(client_session);
+  if (client_ctx)
+    coap_free_context(client_ctx);
+  if (server_ctx)
+    coap_free_context(server_ctx);
+}
+
+/*
+ * Verify that rejecting a peer certificate in validate_cn_call_back() is not
+ * overridden by allow_no_crl, allow_expired_certs, or allow_sni_cn_mismatch,
+ * and that accepting in validate_cn_call_back() still succeeds.
+ */
+static void
+t_tls_cn_cb_reject(void) {
+  coap_tls_version_t *version;
+
+  if (!coap_dtls_is_supported() || !coap_dtls_pki_is_supported())
+    return;
+  version = coap_get_tls_library_version();
+  if (version && version->type == COAP_TLS_LIBRARY_TINYDTLS)
+    return;
+
+  t_tls_cn_cb_run(1);
+  t_tls_cn_cb_run(0);
+}
 #endif /* COAP_SERVER_SUPPORT && COAP_CLIENT_SUPPORT && COAP_IPV4_SUPPORT */
 
 static int
@@ -1869,6 +1993,7 @@ t_init_tls_tests(void) {
   TLS_TEST(suite, t_tls17);
   TLS_TEST(suite, t_tls18);
   TLS_TEST(suite, t_tls19);
+  TLS_TEST(suite, t_tls_cn_cb_reject);
 #ifdef COAP_WITH_LIBGNUTLS
   TLS_TEST(suite, t_tls_gnutls_pkcs8_rpk);
 #endif /* COAP_WITH_LIBGNUTLS */

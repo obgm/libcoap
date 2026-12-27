@@ -2526,26 +2526,25 @@ tls_verify_call_back(int preverify_ok, X509_STORE_CTX *ctx) {
     if (base_buf) {
       /* base_buf2 gets moved to the end */
       ret = i2d_X509(x509, &base_buf2);
-      assert(ret > 0);
-      if (ret > 0) {
+      if (ret == length) {
         coap_lock_callback_ret(ret,
                                setup_data->validate_cn_call_back(cn, base_buf, length, session,
                                                                  depth, preverify_ok,
                                                                  setup_data->cn_call_back_arg));
-      } else {
-        ret = 0;
-      }
-      if (!ret) {
-        if (depth == 0) {
-          X509_STORE_CTX_set_error(ctx, X509_V_ERR_CERT_REJECTED);
-        } else {
-          X509_STORE_CTX_set_error(ctx, X509_V_ERR_INVALID_CA);
+        if (!ret) {
+          err = (depth == 0) ? X509_V_ERR_CERT_REJECTED : X509_V_ERR_INVALID_CA;
+          X509_STORE_CTX_set_error(ctx, err);
+          preverify_ok = 0;
         }
+      } else {
+        err = X509_V_ERR_UNSPECIFIED;
+        X509_STORE_CTX_set_error(ctx, err);
         preverify_ok = 0;
       }
       OPENSSL_free(base_buf);
     } else {
-      X509_STORE_CTX_set_error(ctx, X509_V_ERR_UNSPECIFIED);
+      err = X509_V_ERR_UNSPECIFIED;
+      X509_STORE_CTX_set_error(ctx, err);
       preverify_ok = 0;
     }
   }
