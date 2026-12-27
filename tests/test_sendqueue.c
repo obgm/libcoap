@@ -333,9 +333,9 @@ static uint8_t t_sendqueue12_seen_code;
 static unsigned int t_sendqueue12_calls;
 
 static coap_response_t
-t_sendqueue12_handler(coap_session_t *session, const coap_pdu_t *sent,
+t_sendqueue12_handler(coap_session_t *sess, const coap_pdu_t *sent,
                       const coap_pdu_t *received, const coap_mid_t mid) {
-  (void)session;
+  (void)sess;
   (void)sent;
   (void)mid;
   t_sendqueue12_seen_code = received->code;
