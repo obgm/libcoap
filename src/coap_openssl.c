@@ -1180,10 +1180,11 @@ coap_dtls_new_context(coap_context_t *coap_context) {
     SSL_CTX_set_read_ahead(context->dtls.ctx, 1);
     coap_set_user_prefs(context->dtls.ctx);
     memset(cookie_secret, 0, sizeof(cookie_secret));
-    if (!RAND_bytes(cookie_secret, (int)sizeof(cookie_secret))) {
+    if (RAND_bytes(cookie_secret, (int)sizeof(cookie_secret)) != 1) {
       coap_dtls_log(COAP_LOG_WARN,
                     "Insufficient entropy for random cookie generation");
-      coap_prng_lkd(cookie_secret, sizeof(cookie_secret));
+      if (!coap_prng_lkd(cookie_secret, sizeof(cookie_secret)))
+        goto error;
     }
     context->dtls.cookie_hmac = HMAC_CTX_new();
     if (!context->dtls.cookie_hmac)

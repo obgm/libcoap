@@ -2084,7 +2084,10 @@ coap_dtls_new_server_session(coap_session_t *session) {
   /*
    * Enable server DTLS CID support.
    */
-  coap_prng_lkd(cid, sizeof(cid));
+  if (!coap_prng_lkd(cid, sizeof(cid))) {
+    coap_log_warn("No random data for DTLS Connection ID\n");
+    goto error;
+  }
   if (wolfSSL_dtls_cid_set(ssl, cid, sizeof(cid)) != WOLFSSL_SUCCESS)
     goto error;
   session->client_cid = coap_new_bin_const(cid, sizeof(cid));
