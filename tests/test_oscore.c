@@ -1529,6 +1529,144 @@ fail:
   oscore_free_contexts(ctx);
   coap_free_context(server_ctx);
 }
+
+static coap_bin_const_t *t_oscore_persist_info = NULL;
+
+static int
+t_oscore_persist_observe_added(coap_session_t *session COAP_UNUSED,
+                               coap_subscription_t *observe_key COAP_UNUSED,
+                               coap_proto_t e_proto COAP_UNUSED,
+                               coap_address_t *e_listen_addr COAP_UNUSED,
+                               coap_addr_tuple_t *s_addr_info COAP_UNUSED,
+                               coap_bin_const_t *raw_packet COAP_UNUSED,
+                               coap_bin_const_t *oscore_info,
+                               void *user_data COAP_UNUSED) {
+  coap_delete_bin_const(t_oscore_persist_info);
+  t_oscore_persist_info = oscore_info ?
+                          coap_new_bin_const(oscore_info->s,
+                                             oscore_info->length) : NULL;
+  return 1;
+}
+
+/*
+ * Walk the OSCORE record the way coap_persist_observe_add() does and return
+ * how many of the 5 announced elements are actually there.
+ */
+static int
+t_oscore_persist_elements(const coap_bin_const_t *info) {
+  const uint8_t *bp = info->s;
+  size_t len = info->length;
+  int i;
+
+  if (oscore_cbor_get_next_element(&bp, &len) != CBOR_ARRAY)
+    return -1;
+  if (oscore_cbor_get_element_size(&bp, &len) != 5)
+    return -1;
+  for (i = 0; i < 5; i++) {
+    size_t elem_len;
+
+    switch (oscore_cbor_get_next_element(&bp, &len)) {
+    case CBOR_BYTE_STRING:
+      elem_len = (size_t)oscore_cbor_get_element_size(&bp, &len);
+      if (elem_len > len)
+        return i;
+      bp += elem_len;
+      len -= elem_len;
+      break;
+    case CBOR_SIMPLE_VALUE:
+      if (oscore_cbor_get_element_size(&bp, &len) != CBOR_NULL)
+        return i;
+      break;
+    default:
+      return i;
+    }
+  }
+  return i;
+}
+
+/*
+ * An observe registered on a session that has carried OSCORE, but with no
+ * association of its own, still has to produce a complete persist record.
+ */
+static void
+t_oscore_observe_persist_no_association(void) {
+  static const char server_conf_data[] =
+      "master_secret,hex,\"0102030405060708090a0b0c0d0e0f10\"\n"
+      "master_salt,hex,\"9e7ca92223786340\"\n"
+      "sender_id,hex,\"01\"\n"
+      "recipient_id,hex,\"\"\n";
+  static const uint8_t token[] = { 0x39, 0x74 };
+  const coap_str_const_t server_conf = { sizeof(server_conf_data)-1,
+                                         (const uint8_t *)server_conf_data
+                                       };
+  coap_bin_const_t obs_token = { sizeof(token), token };
+  coap_oscore_conf_t *oscore_conf;
+  coap_context_t *server_ctx = NULL;
+  coap_endpoint_t *endpoint;
+  coap_resource_t *resource;
+  coap_subscription_t *subscription = NULL;
+  coap_session_t *server = NULL;
+  coap_pdu_t *request = NULL;
+  coap_address_t address;
+
+  coap_address_init(&address);
+  address.size = sizeof(struct sockaddr_in6);
+  address.addr.sin6.sin6_family = AF_INET6;
+  address.addr.sin6.sin6_addr = in6addr_loopback;
+  address.addr.sin6.sin6_port = htons(20024);
+
+  server_ctx = coap_new_context(NULL);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(server_ctx);
+  endpoint = coap_new_endpoint(server_ctx, &address, COAP_PROTO_UDP);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(endpoint);
+  oscore_conf = coap_new_oscore_conf(server_conf, NULL, NULL, 0);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(oscore_conf);
+  CU_ASSERT(coap_context_oscore_server(server_ctx, oscore_conf) == 1);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(server_ctx->p_osc_ctx);
+  server_ctx->observe_added_cb = t_oscore_persist_observe_added;
+
+  resource = coap_resource_init(coap_make_str_const("obs"), 0);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(resource);
+  coap_resource_set_get_observable(resource, 1);
+  coap_register_request_handler(resource, COAP_REQUEST_GET,
+                                t_oscore_notify_handler);
+  coap_add_resource(server_ctx, resource);
+
+  server = coap_new_client_session(server_ctx, NULL, &address, COAP_PROTO_UDP);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(server);
+  /* OSCORE is known on the session, but this observe has no association */
+  server->recipient_ctx = server_ctx->p_osc_ctx->recipient_chain;
+  CU_ASSERT_PTR_NULL(oscore_find_association(server, &obs_token));
+
+  request = coap_pdu_init(COAP_MESSAGE_CON, COAP_REQUEST_CODE_GET, 1,
+                          COAP_DEFAULT_MTU);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(request);
+  CU_ASSERT(coap_add_token(request, sizeof(token), token));
+  CU_ASSERT(coap_add_option(request, COAP_OPTION_OBSERVE, 0, NULL));
+  CU_ASSERT(coap_add_option(request, COAP_OPTION_URI_PATH, 3,
+                            (const uint8_t *)"obs"));
+
+  server->endpoint = endpoint;
+  coap_lock_lock(goto fail);
+  subscription = coap_add_observer(resource, server, &obs_token, request);
+  coap_lock_unlock();
+  server->endpoint = NULL;
+  FailIf_CU_ASSERT_PTR_NOT_NULL(subscription);
+
+  FailIf_CU_ASSERT_PTR_NOT_NULL(t_oscore_persist_info);
+  CU_ASSERT(t_oscore_persist_elements(t_oscore_persist_info) == 5);
+
+fail:
+  coap_delete_bin_const(t_oscore_persist_info);
+  t_oscore_persist_info = NULL;
+  coap_delete_pdu(request);
+  if (server) {
+    server->endpoint = NULL;
+    server->recipient_ctx = NULL;
+    coap_session_release(server);
+  }
+  coap_free_context(server_ctx);
+}
 #endif /* COAP_CLIENT_SUPPORT */
 
 /************************************************************************
@@ -3995,6 +4133,7 @@ t_init_oscore_tests(void) {
     OSCORE_TEST(t_oscore_observe_cancel);
 #if COAP_CLIENT_SUPPORT
     OSCORE_TEST(t_oscore_observe_rst);
+    OSCORE_TEST(t_oscore_observe_persist_no_association);
 #endif /* COAP_CLIENT_SUPPORT */
     OSCORE_TEST(t_oscore_short_ciphertext_rollback);
     OSCORE_TEST(t_oscore_outer_unknown_option);
