@@ -128,7 +128,6 @@ typedef struct coap_gnutls_context_t {
   pki_sni_entry *pki_sni_entry_list;
   size_t psk_sni_count;
   psk_sni_entry *psk_sni_entry_list;
-  gnutls_datum_t alpn_proto;    /* Will be "coap", but that is a const */
   char *root_ca_file;
   char *root_ca_path;
   int trust_store_defined;
@@ -545,11 +544,6 @@ coap_dtls_new_context(coap_context_t *c_context COAP_UNUSED) {
 
     memset(g_context, 0, sizeof(coap_gnutls_context_t));
     G_CHECK(gnutls_global_init(), "gnutls_global_init");
-    g_context->alpn_proto.data = gnutls_malloc(4);
-    if (g_context->alpn_proto.data) {
-      memcpy(g_context->alpn_proto.data, "coap", 4);
-      g_context->alpn_proto.size = 4;
-    }
 
     if (tls_version->version >= 0x030606) {
       priority = VARIANTS_3_6_6;
@@ -580,7 +574,6 @@ coap_dtls_free_context(void *handle) {
   size_t i;
   coap_gnutls_context_t *g_context = (coap_gnutls_context_t *)handle;
 
-  gnutls_free(g_context->alpn_proto.data);
   gnutls_free(g_context->root_ca_file);
   gnutls_free(g_context->root_ca_path);
   for (i = 0; i < g_context->pki_sni_count; i++) {
@@ -1827,6 +1820,44 @@ fail:
 }
 #endif /* COAP_SERVER_SUPPORT */
 
+/*
+ * Set Application-Layer Protocol Negotiation ID for client or server
+ *
+ * return 0   Success (GNUTLS_E_SUCCESS)
+ *        neg GNUTLS_E_* error code
+ */
+static int
+setup_alpn(coap_session_t *c_session, coap_gnutls_env_t *g_env) {
+  gnutls_datum_t alpn = { 0 };
+  unsigned char alpn_dtls[] = "co"; /* RFC 9952 */
+  if (c_session->proto == COAP_PROTO_DTLS) {
+    alpn.data = alpn_dtls;
+  }
+#if !COAP_DISABLE_TCP
+  unsigned char alpn_tls[] = "coap"; /* RFC 8323 */
+  if (c_session->proto == COAP_PROTO_TLS) {
+    alpn.data = alpn_tls;
+  }
+#endif
+#if COAP_WS_SUPPORT
+  /* RFC 9112; note: "coap" is used as the WebSocket Subprotocol Name */
+  unsigned char alpn_wss[] = "http/1.1";
+  if (c_session->proto == COAP_PROTO_WSS) {
+    alpn.data = alpn_wss;
+  }
+#endif
+  if (alpn.data) {
+    alpn.size = strlen((char *)alpn.data);
+    /*
+      GNUTLS_ALPN_MANDATORY accepts a connection request without ALPN extension.
+      If however the client sends the ALPN extension with no protocol known to the server,
+      GnuTLS will not send a ServerHello, causing the connection attempt to fail.
+    */
+    return gnutls_alpn_set_protocols(g_env->g_session, &alpn, 1, GNUTLS_ALPN_MANDATORY);
+  }
+  return GNUTLS_E_UNIMPLEMENTED_FEATURE;
+}
+
 #if COAP_CLIENT_SUPPORT
 /*
  * return 0   Success (GNUTLS_E_SUCCESS)
@@ -1839,6 +1870,7 @@ setup_client_ssl_session(coap_session_t *c_session, coap_gnutls_env_t *g_env) {
   int ret;
 
   g_context->psk_pki_enabled |= IS_CLIENT;
+  G_CHECK(setup_alpn(c_session, g_env), "gnutls_alpn_set_protocols");
   if (g_context->psk_pki_enabled & IS_PSK) {
     coap_dtls_cpsk_t *setup_data = &c_session->cpsk_setup_data;
     G_CHECK(gnutls_psk_allocate_client_credentials(&g_env->psk_cl_credentials),
@@ -1911,11 +1943,6 @@ setup_client_ssl_session(coap_session_t *c_session, coap_gnutls_env_t *g_env) {
     G_CHECK(gnutls_credentials_set(g_env->g_session, GNUTLS_CRD_CERTIFICATE,
                                    g_env->pki_credentials),
             "gnutls_credentials_set");
-
-    if (c_session->proto == COAP_PROTO_TLS)
-      G_CHECK(gnutls_alpn_set_protocols(g_env->g_session,
-                                        &g_context->alpn_proto, 1, 0),
-              "gnutls_alpn_set_protocols");
 
     /* Issue SNI if requested (only happens if PKI defined) */
     if (setup_data->client_sni) {
@@ -2000,6 +2027,7 @@ setup_server_ssl_session(coap_session_t *c_session, coap_gnutls_env_t *g_env) {
   int ret = GNUTLS_E_SUCCESS;
 
   g_context->psk_pki_enabled |= IS_SERVER;
+  G_CHECK(setup_alpn(c_session, g_env), "gnutls_alpn_set_protocols");
   if (g_context->psk_pki_enabled & IS_PSK) {
     G_CHECK(setup_psk_credentials(
                 &g_env->psk_sv_credentials,
@@ -2369,31 +2397,16 @@ do_gnutls_handshake(coap_session_t *c_session, coap_gnutls_env_t *g_env) {
     ret = -1;
     break;
   case GNUTLS_E_DECRYPTION_FAILED:
-    coap_log_warn("do_gnutls_handshake: session establish "
-                  "returned '%s'\n",
-                  gnutls_strerror(ret));
-    G_ACTION(gnutls_alert_send(g_env->g_session, GNUTLS_AL_FATAL,
-                               GNUTLS_A_DECRYPT_ERROR));
-    g_env->sent_alert = 1;
-    c_session->dtls_event = COAP_EVENT_DTLS_CLOSED;
-    ret = -1;
-    break;
   case GNUTLS_E_CERTIFICATE_ERROR:
-    if (g_env->sent_alert) {
-      c_session->dtls_event = COAP_EVENT_DTLS_CLOSED;
-      ret = -1;
-      break;
-    }
-  /* Fall through */
   case GNUTLS_E_UNKNOWN_CIPHER_SUITE:
   case GNUTLS_E_NO_CIPHER_SUITES:
   case GNUTLS_E_INVALID_SESSION:
+  case GNUTLS_E_NO_APPLICATION_PROTOCOL:
     coap_log_warn("do_gnutls_handshake: session establish "
                   "returned '%s'\n",
                   gnutls_strerror(ret));
     if (!g_env->sent_alert) {
-      G_ACTION(gnutls_alert_send(g_env->g_session, GNUTLS_AL_FATAL,
-                                 GNUTLS_A_HANDSHAKE_FAILURE));
+      G_ACTION(gnutls_alert_send_appropriate(g_env->g_session, ret));
       g_env->sent_alert = 1;
     }
     c_session->dtls_event = COAP_EVENT_DTLS_CLOSED;

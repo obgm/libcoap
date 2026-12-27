@@ -112,7 +112,16 @@ static coap_log_t dtls_log_level = COAP_LOG_EMERG;
 #endif /* COAP_WITH_LIBOPENHITLS */
 static int coap_hitls_started = 0;
 #if COAP_WITH_LIBOPENHITLS
-static const uint8_t coap_hitls_alpn[] = { 4, 'c', 'o', 'a', 'p' };
+/* RFC 9952 */
+static const uint8_t coap_hitls_alpn_dtls[] = { 2, 'c', 'o' };
+#if !COAP_DISABLE_TCP
+/* RFC 8323 */
+static const uint8_t coap_hitls_alpn_tls[] = { 4, 'c', 'o', 'a', 'p' };
+#endif
+#if COAP_WS_SUPPORT
+/* RFC 9112; note: "coap" is used as the WebSocket Subprotocol Name */
+static const uint8_t coap_hitls_alpn_wss[] = { 8, 'h', 't', 't', 'p', '/', '1', '.', '1' };
+#endif
 static const uint16_t coap_hitls_psk_cipher_suites[] = {
   HITLS_PSK_WITH_AES_128_GCM_SHA256,
   HITLS_PSK_WITH_AES_256_GCM_SHA384,
@@ -1181,7 +1190,7 @@ coap_hitls_uio_read(BSL_UIO *uio, void *buf, uint32_t len,
     *read_len = 0;
   if (!env || !buf || !read_len)
     return BSL_NULL_INPUT;
-  if (env->proto == COAP_PROTO_TLS) {
+  if (env->proto == COAP_PROTO_TLS || env->proto == COAP_PROTO_WSS) {
     ssize_t ret;
 
     (void)BSL_UIO_ClearFlags(uio, BSL_UIO_FLAGS_RWS | BSL_UIO_FLAGS_SHOULD_RETRY);
@@ -1497,7 +1506,6 @@ coap_hitls_psk_server_cb(HITLS_Ctx *ctx, const uint8_t *identity,
     return 0;
   return (uint32_t)psk_key->length;
 }
-#endif /* COAP_SERVER_SUPPORT */
 
 static int32_t
 coap_hitls_alpn_select_cb(HITLS_Ctx *ctx COAP_UNUSED,
@@ -1505,16 +1513,34 @@ coap_hitls_alpn_select_cb(HITLS_Ctx *ctx COAP_UNUSED,
                           uint8_t *selected_proto_len,
                           uint8_t *client_alpn_list,
                           uint32_t client_alpn_list_size,
-                          void *user_data COAP_UNUSED) {
-  if (HITLS_SelectAlpnProtocol(selected_proto, selected_proto_len,
-                               coap_hitls_alpn, sizeof(coap_hitls_alpn),
+                          void *user_data) {
+  coap_proto_t proto = (coap_proto_t)(intptr_t)user_data;
+  const uint8_t *alpn = NULL;
+  if (proto == COAP_PROTO_DTLS) {
+    alpn = coap_hitls_alpn_dtls;
+  }
+#if !COAP_DISABLE_TCP
+  if (proto == COAP_PROTO_TLS) {
+    alpn = coap_hitls_alpn_tls;
+  }
+#endif
+#if COAP_WS_SUPPORT
+  if (proto == COAP_PROTO_WSS) {
+    alpn = coap_hitls_alpn_wss;
+  }
+#endif
+  if (!alpn ||
+      HITLS_SelectAlpnProtocol(selected_proto, selected_proto_len,
+                               alpn, 1 + alpn[0],
                                client_alpn_list,
                                client_alpn_list_size) != HITLS_SUCCESS ||
       !selected_proto || !*selected_proto ||
-      !selected_proto_len || *selected_proto_len != 4)
+      !selected_proto_len || *selected_proto_len != alpn[0]) {
     return HITLS_ALPN_ERR_ALERT_FATAL;
+  }
   return HITLS_ALPN_ERR_OK;
 }
+#endif /* COAP_SERVER_SUPPORT */
 
 static int
 coap_hitls_load_ca(HITLS_Config *config, coap_dtls_key_t *key,
@@ -1838,9 +1864,8 @@ coap_hitls_new_server_sni_config(coap_session_t *session, coap_proto_t proto,
     HITLS_CFG_FreeConfig(config);
     return NULL;
   }
-  if (proto == COAP_PROTO_TLS &&
-      HITLS_CFG_SetAlpnProtosSelectCb(config, coap_hitls_alpn_select_cb,
-                                      NULL) != HITLS_SUCCESS) {
+  if (HITLS_CFG_SetAlpnProtosSelectCb(config, coap_hitls_alpn_select_cb,
+                                      (void *)proto) != HITLS_SUCCESS) {
     HITLS_CFG_FreeConfig(config);
     return NULL;
   }
@@ -1913,15 +1938,24 @@ coap_hitls_new_config(coap_session_t *session, coap_dtls_role_t role,
     HITLS_CFG_FreeConfig(config);
     return NULL;
   }
+  if (role == COAP_DTLS_ROLE_SERVER &&
+      HITLS_CFG_SetAlpnProtosSelectCb(config,
+                                      coap_hitls_alpn_select_cb,
+                                      (void *)proto) != HITLS_SUCCESS) {
+    HITLS_CFG_FreeConfig(config);
+    return NULL;
+  }
 #endif /* COAP_SERVER_SUPPORT */
-  if (proto == COAP_PROTO_TLS &&
-      ((role == COAP_DTLS_ROLE_CLIENT &&
-        HITLS_CFG_SetAlpnProtos(config, coap_hitls_alpn,
-                                sizeof(coap_hitls_alpn)) != HITLS_SUCCESS) ||
-       (role == COAP_DTLS_ROLE_SERVER &&
-        HITLS_CFG_SetAlpnProtosSelectCb(config,
-                                        coap_hitls_alpn_select_cb,
-                                        NULL) != HITLS_SUCCESS))) {
+  if ((role == COAP_DTLS_ROLE_CLIENT &&
+       ((proto == COAP_PROTO_DTLS &&
+         HITLS_CFG_SetAlpnProtos(config, coap_hitls_alpn_dtls,
+                                 sizeof(coap_hitls_alpn_dtls)) != HITLS_SUCCESS) ||
+        (proto == COAP_PROTO_TLS &&
+         HITLS_CFG_SetAlpnProtos(config, coap_hitls_alpn_tls,
+                                 sizeof(coap_hitls_alpn_tls)) != HITLS_SUCCESS) ||
+        (proto == COAP_PROTO_WSS &&
+         HITLS_CFG_SetAlpnProtos(config, coap_hitls_alpn_wss,
+                                 sizeof(coap_hitls_alpn_wss)) != HITLS_SUCCESS)))) {
     HITLS_CFG_FreeConfig(config);
     return NULL;
   }
@@ -3178,7 +3212,7 @@ coap_dtls_get_overhead(coap_session_t *session COAP_UNUSED) {
 void *
 coap_tls_new_client_session(coap_session_t *session) {
   coap_hitls_env_t *env =
-      coap_hitls_new_env(session, COAP_DTLS_ROLE_CLIENT, COAP_PROTO_TLS);
+      coap_hitls_new_env(session, COAP_DTLS_ROLE_CLIENT, session->proto);
 
   session->tls = env;
   if (env && coap_hitls_handshake(session, env) < 0) {
@@ -3194,7 +3228,7 @@ coap_tls_new_client_session(coap_session_t *session) {
 void *
 coap_tls_new_server_session(coap_session_t *session) {
   coap_hitls_env_t *env =
-      coap_hitls_new_env(session, COAP_DTLS_ROLE_SERVER, COAP_PROTO_TLS);
+      coap_hitls_new_env(session, COAP_DTLS_ROLE_SERVER, session->proto);
 
   session->tls = env;
   if (env && coap_hitls_handshake(session, env) < 0) {

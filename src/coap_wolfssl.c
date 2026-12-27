@@ -100,7 +100,6 @@
 
 /* missing definitions */
 #define WOLFSSL3_AL_FATAL 2
-#define WOLFSSL_TLSEXT_ERR_OK 0
 
 /* This structure encapsulates the wolfSSL context object. */
 typedef struct coap_dtls_context_t {
@@ -939,6 +938,53 @@ coap_set_user_prefs(WOLFSSL_CTX *ctx) {
 #endif
 }
 
+/* RFC 9952 */
+static const uint8_t coap_alpn_dtls[] = { 2, 'c', 'o' };
+#if !COAP_DISABLE_TCP
+/* RFC 8323 */
+static const uint8_t coap_alpn_tls[] = { 4, 'c', 'o', 'a', 'p' };
+#endif
+#if COAP_WS_SUPPORT
+/* RFC 9112; note: "coap" is used as the WebSocket Subprotocol Name */
+static const uint8_t coap_alpn_wss[] = { 8, 'h', 't', 't', 'p', '/', '1', '.', '1' };
+#endif
+
+#if COAP_SERVER_SUPPORT
+static int
+server_alpn_callback(WOLFSSL *ssl,
+                     const unsigned char **out,
+                     unsigned char *outlen,
+                     const unsigned char *in,
+                     unsigned int inlen,
+                     void *arg COAP_UNUSED) {
+  unsigned char *tout = NULL;
+  int ret = WOLFSSL_NPN_UNSUPPORTED;
+  const coap_session_t *session = (coap_session_t *)wolfSSL_get_app_data(ssl);
+  const uint8_t *alpn = NULL;
+  if (inlen == 0) {
+    return SSL_TLSEXT_ERR_NOACK;
+  }
+  if (session->proto == COAP_PROTO_DTLS) {
+    alpn = coap_alpn_dtls;
+  }
+#if !COAP_DISABLE_TCP
+  if (session->proto == COAP_PROTO_TLS) {
+    alpn = coap_alpn_tls;
+  }
+#endif
+#if COAP_WS_SUPPORT
+  if (session->proto == COAP_PROTO_WSS) {
+    alpn = coap_alpn_wss;
+  }
+#endif
+  if (alpn) {
+    ret = wolfSSL_select_next_proto(&tout, outlen, alpn, 1 + alpn[0], in, inlen);
+  }
+  *out = tout;
+  return (ret != WOLFSSL_NPN_NEGOTIATED) ? SSL_TLSEXT_ERR_ALERT_FATAL : SSL_TLSEXT_ERR_OK;
+}
+#endif /* COAP_SERVER_SUPPORT */
+
 /* Set up DTLS context if not already done */
 static int
 setup_dtls_context(coap_wolfssl_context_t *w_context) {
@@ -953,6 +999,9 @@ setup_dtls_context(coap_wolfssl_context_t *w_context) {
                                       DTLS1_2_VERSION);
     wolfSSL_CTX_set_ex_data(w_context->dtls.ctx, 0, &w_context->dtls);
     coap_set_user_prefs(w_context->dtls.ctx);
+#if COAP_SERVER_SUPPORT
+    wolfSSL_CTX_set_alpn_select_cb(w_context->dtls.ctx, server_alpn_callback, NULL);
+#endif
     memset(cookie_secret, 0, sizeof(cookie_secret));
     if (!wolfSSL_RAND_bytes(cookie_secret, (int)sizeof(cookie_secret))) {
       coap_dtls_log(COAP_LOG_WARN,
@@ -1021,6 +1070,9 @@ setup_tls_context(coap_wolfssl_context_t *w_context) {
     wolfSSL_CTX_set_ex_data(w_context->tls.ctx, 0, &w_context->tls);
     wolfSSL_CTX_set_min_proto_version(w_context->tls.ctx, TLS1_VERSION);
     coap_set_user_prefs(w_context->tls.ctx);
+#if COAP_SERVER_SUPPORT
+    wolfSSL_CTX_set_alpn_select_cb(w_context->tls.ctx, server_alpn_callback, NULL);
+#endif
     wolfSSL_CTX_set_info_callback(w_context->tls.ctx, coap_dtls_info_callback);
     wolfSSL_SetIORecv(w_context->tls.ctx, coap_sock_read);
     wolfSSL_SetIOSend(w_context->tls.ctx, coap_sock_write);
@@ -1169,34 +1221,6 @@ coap_dtls_context_set_cpsk(coap_context_t *c_context,
   return 1;
 }
 #endif /* COAP_CLIENT_SUPPORT */
-
-#if !COAP_DISABLE_TCP
-static uint8_t coap_alpn[] = { 4, 'c', 'o', 'a', 'p' };
-
-#if COAP_SERVER_SUPPORT
-static int
-server_alpn_callback(WOLFSSL *ssl COAP_UNUSED,
-                     const unsigned char **out,
-                     unsigned char *outlen,
-                     const unsigned char *in,
-                     unsigned int inlen,
-                     void *arg COAP_UNUSED
-                    ) {
-  unsigned char *tout = NULL;
-  int ret;
-  if (inlen == 0)
-    return SSL_TLSEXT_ERR_NOACK;
-  ret = wolfSSL_select_next_proto(&tout,
-                                  outlen,
-                                  coap_alpn,
-                                  sizeof(coap_alpn),
-                                  in,
-                                  inlen);
-  *out = tout;
-  return (ret != OPENSSL_NPN_NEGOTIATED) ? noack_return : WOLFSSL_TLSEXT_ERR_OK;
-}
-#endif /* COAP_SERVER_SUPPORT */
-#endif /* !COAP_DISABLE_TCP */
 
 static int
 setup_pki_ssl(WOLFSSL *ssl,
@@ -1855,10 +1879,6 @@ coap_dtls_context_set_pki(coap_context_t *ctx,
                                      &w_context->setup_data);
       wolfSSL_CTX_set_tlsext_servername_callback(w_context->tls.ctx,
                                                  tls_server_name_call_back);
-
-      /* For TLS only */
-      wolfSSL_CTX_set_alpn_select_cb(w_context->tls.ctx,
-                                     server_alpn_callback, NULL);
     }
 #endif /* !COAP_DISABLE_TCP */
     /* Certificate Revocation */
@@ -2127,6 +2147,20 @@ setup_client_ssl_session(coap_session_t *session, WOLFSSL *ssl) {
   coap_wolfssl_context_t *w_context =
       ((coap_wolfssl_context_t *)session->context->dtls_context);
 
+  if (session->proto == COAP_PROTO_DTLS) {
+    wolfSSL_set_alpn_protos(ssl, coap_alpn_dtls, sizeof(coap_alpn_dtls));
+  }
+#if !COAP_DISABLE_TCP
+  if (session->proto == COAP_PROTO_TLS) {
+    wolfSSL_set_alpn_protos(ssl, coap_alpn_tls, sizeof(coap_alpn_tls));
+  }
+#endif
+#if COAP_WS_SUPPORT
+  if (session->proto == COAP_PROTO_WSS) {
+    wolfSSL_set_alpn_protos(ssl, coap_alpn_wss, sizeof(coap_alpn_wss));
+  }
+#endif
+
   if (w_context->psk_pki_enabled & IS_PSK) {
     coap_dtls_cpsk_t *setup_data = &session->cpsk_setup_data;
 
@@ -2193,12 +2227,6 @@ setup_client_ssl_session(coap_session_t *session, WOLFSSL *ssl) {
     set_ciphersuites(ssl, COAP_ENC_PKI);
     if (!setup_pki_ssl(ssl, setup_data, COAP_DTLS_ROLE_CLIENT))
       return 0;
-    /* libcoap is managing (D)TLS connection based on setup_data options */
-#if !COAP_DISABLE_TCP
-    if (session->proto == COAP_PROTO_TLS)
-      wolfSSL_set_alpn_protos(ssl, coap_alpn, sizeof(coap_alpn));
-#endif /* !COAP_DISABLE_TCP */
-
     /* Issue SNI if requested */
     if (setup_data->client_sni &&
         wolfSSL_set_tlsext_host_name(ssl, setup_data->client_sni) != 1) {

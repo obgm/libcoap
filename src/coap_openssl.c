@@ -1160,6 +1160,53 @@ timer_cb(SSL *s, unsigned int timer_us) {
 #endif /* OPENSSL_VERSION_NUMBER >= 0x10101000L */
 #endif /* COAP_DTLS_RETRANSMIT_MS != 1000 */
 
+/* RFC 9952 */
+static const uint8_t coap_alpn_dtls[] = { 2, 'c', 'o' };
+#if !COAP_DISABLE_TCP
+/* RFC 8323 */
+static const uint8_t coap_alpn_tls[] = { 4, 'c', 'o', 'a', 'p' };
+#endif
+#if COAP_WS_SUPPORT
+/* RFC 9112; note: "coap" is used as the WebSocket Subprotocol Name */
+static const uint8_t coap_alpn_wss[] = { 8, 'h', 't', 't', 'p', '/', '1', '.', '1' };
+#endif
+
+#if COAP_SERVER_SUPPORT
+static int
+server_alpn_callback(SSL *ssl,
+                     const unsigned char **out,
+                     unsigned char *outlen,
+                     const unsigned char *in,
+                     unsigned int inlen,
+                     void *arg COAP_UNUSED) {
+  unsigned char *tout = NULL;
+  int ret = OPENSSL_NPN_UNSUPPORTED;
+  const coap_session_t *session = (coap_session_t *)SSL_get_app_data(ssl);
+  const uint8_t *alpn = NULL;
+  if (inlen == 0) {
+    return SSL_TLSEXT_ERR_NOACK;
+  }
+  if (session->proto == COAP_PROTO_DTLS) {
+    alpn = coap_alpn_dtls;
+  }
+#if !COAP_DISABLE_TCP
+  if (session->proto == COAP_PROTO_TLS) {
+    alpn = coap_alpn_tls;
+  }
+#endif
+#if COAP_WS_SUPPORT
+  if (session->proto == COAP_PROTO_WSS) {
+    alpn = coap_alpn_wss;
+  }
+#endif
+  if (alpn) {
+    ret = SSL_select_next_proto(&tout, outlen, alpn, 1 + alpn[0], in, inlen);
+  }
+  *out = tout;
+  return (ret != OPENSSL_NPN_NEGOTIATED) ? SSL_TLSEXT_ERR_ALERT_FATAL : SSL_TLSEXT_ERR_OK;
+}
+#endif /* COAP_SERVER_SUPPORT */
+
 void *
 coap_dtls_new_context(coap_context_t *coap_context) {
   coap_openssl_context_t *context;
@@ -1195,6 +1242,9 @@ coap_dtls_new_context(coap_context_t *coap_context) {
     SSL_CTX_set_cookie_generate_cb(context->dtls.ctx, coap_dtls_generate_cookie);
     SSL_CTX_set_cookie_verify_cb(context->dtls.ctx, coap_dtls_verify_cookie);
     SSL_CTX_set_info_callback(context->dtls.ctx, coap_dtls_info_callback);
+#if COAP_SERVER_SUPPORT
+    SSL_CTX_set_alpn_select_cb(context->dtls.ctx, server_alpn_callback, NULL);
+#endif
     SSL_CTX_set_options(context->dtls.ctx, SSL_OP_NO_QUERY_MTU);
 #if OPENSSL_VERSION_NUMBER >= 0x30000000L
     SSL_CTX_set_options(context->dtls.ctx, SSL_OP_LEGACY_SERVER_CONNECT);
@@ -1221,6 +1271,9 @@ coap_dtls_new_context(coap_context_t *coap_context) {
     SSL_CTX_set_min_proto_version(context->tls.ctx, TLS1_VERSION);
     coap_set_user_prefs(context->tls.ctx);
     SSL_CTX_set_info_callback(context->tls.ctx, coap_dtls_info_callback);
+#if COAP_SERVER_SUPPORT
+    SSL_CTX_set_alpn_select_cb(context->tls.ctx, server_alpn_callback, NULL);
+#endif
     context->tls.meth = BIO_meth_new(BIO_TYPE_SOCKET, "coapsock");
     if (!context->tls.meth)
       goto error;
@@ -1395,33 +1448,6 @@ map_key_type(int asn1_private_key_type
   }
   return 0;
 }
-#if !COAP_DISABLE_TCP
-static uint8_t coap_alpn[] = { 4, 'c', 'o', 'a', 'p' };
-
-#if COAP_SERVER_SUPPORT
-static int
-server_alpn_callback(SSL *ssl COAP_UNUSED,
-                     const unsigned char **out,
-                     unsigned char *outlen,
-                     const unsigned char *in,
-                     unsigned int inlen,
-                     void *arg COAP_UNUSED
-                    ) {
-  unsigned char *tout = NULL;
-  int ret;
-  if (inlen == 0)
-    return SSL_TLSEXT_ERR_NOACK;
-  ret = SSL_select_next_proto(&tout,
-                              outlen,
-                              coap_alpn,
-                              sizeof(coap_alpn),
-                              in,
-                              inlen);
-  *out = tout;
-  return (ret != OPENSSL_NPN_NEGOTIATED) ? SSL_TLSEXT_ERR_NOACK : SSL_TLSEXT_ERR_OK;
-}
-#endif /* COAP_SERVER_SUPPORT */
-#endif /* !COAP_DISABLE_TCP */
 
 static void
 add_ca_to_cert_store(X509_STORE *st, X509 *x509) {
@@ -2777,10 +2803,8 @@ tls_server_name_call_back(SSL *ssl,
         SSL_CTX_set_min_proto_version(ctx, DTLS1_2_VERSION);
         SSL_CTX_set_app_data(ctx, &context->dtls);
         SSL_CTX_set_read_ahead(ctx, 1);
-        coap_set_user_prefs(ctx);
         SSL_CTX_set_cookie_generate_cb(ctx, coap_dtls_generate_cookie);
         SSL_CTX_set_cookie_verify_cb(ctx, coap_dtls_verify_cookie);
-        SSL_CTX_set_info_callback(ctx, coap_dtls_info_callback);
         SSL_CTX_set_options(ctx, SSL_OP_NO_QUERY_MTU);
       }
 #if !COAP_DISABLE_TCP
@@ -2791,11 +2815,12 @@ tls_server_name_call_back(SSL *ssl,
           goto error;
         SSL_CTX_set_app_data(ctx, &context->tls);
         SSL_CTX_set_min_proto_version(ctx, TLS1_VERSION);
-        coap_set_user_prefs(ctx);
-        SSL_CTX_set_info_callback(ctx, coap_dtls_info_callback);
-        SSL_CTX_set_alpn_select_cb(ctx, server_alpn_callback, NULL);
       }
 #endif /* !COAP_DISABLE_TCP */
+      coap_set_user_prefs(ctx);
+      SSL_CTX_set_info_callback(ctx, coap_dtls_info_callback);
+      SSL_CTX_set_alpn_select_cb(ctx, server_alpn_callback, NULL);
+
       sni_setup_data = *setup_data;
       sni_setup_data.pki_key = *new_entry;
       setup_pki_server(ctx, &sni_setup_data);
@@ -2881,10 +2906,8 @@ psk_tls_server_name_call_back(SSL *ssl,
         SSL_CTX_set_min_proto_version(ctx, DTLS1_2_VERSION);
         SSL_CTX_set_app_data(ctx, &o_context->dtls);
         SSL_CTX_set_read_ahead(ctx, 1);
-        SSL_CTX_set_cipher_list(ctx, COAP_OPENSSL_CIPHERS);
         SSL_CTX_set_cookie_generate_cb(ctx, coap_dtls_generate_cookie);
         SSL_CTX_set_cookie_verify_cb(ctx, coap_dtls_verify_cookie);
-        SSL_CTX_set_info_callback(ctx, coap_dtls_info_callback);
         SSL_CTX_set_options(ctx, SSL_OP_NO_QUERY_MTU);
       }
 #if !COAP_DISABLE_TCP
@@ -2895,11 +2918,11 @@ psk_tls_server_name_call_back(SSL *ssl,
           goto error;
         SSL_CTX_set_app_data(ctx, &o_context->tls);
         SSL_CTX_set_min_proto_version(ctx, TLS1_VERSION);
-        SSL_CTX_set_cipher_list(ctx, COAP_OPENSSL_CIPHERS);
-        SSL_CTX_set_info_callback(ctx, coap_dtls_info_callback);
-        SSL_CTX_set_alpn_select_cb(ctx, server_alpn_callback, NULL);
       }
 #endif /* !COAP_DISABLE_TCP */
+      SSL_CTX_set_cipher_list(ctx, COAP_OPENSSL_CIPHERS);
+      SSL_CTX_set_info_callback(ctx, coap_dtls_info_callback);
+      SSL_CTX_set_alpn_select_cb(ctx, server_alpn_callback, NULL);
 
       o_context->psk_sni_entry_list =
           OPENSSL_realloc(o_context->psk_sni_entry_list,
@@ -3300,8 +3323,6 @@ coap_dtls_context_set_pki(coap_context_t *ctx,
                                   tls_client_hello_call_back,
                                   NULL);
 #endif /* OPENSSL_VERSION_NUMBER >= 0x10101000L */
-      /* TLS Only */
-      SSL_CTX_set_alpn_select_cb(context->tls.ctx, server_alpn_callback, NULL);
     }
 #endif /* !COAP_DISABLE_TCP */
   }
@@ -3572,12 +3593,6 @@ setup_client_ssl_session(coap_session_t *session, SSL *ssl
     }
     if (!setup_pki_ssl(ssl, setup_data, COAP_DTLS_ROLE_CLIENT))
       return 0;
-    /* libcoap is managing (D)TLS connection based on setup_data options */
-#if !COAP_DISABLE_TCP
-    if (session->proto == COAP_PROTO_TLS)
-      SSL_set_alpn_protos(ssl, coap_alpn, sizeof(coap_alpn));
-#endif /* !COAP_DISABLE_TCP */
-
     /* Issue SNI if requested */
     if (setup_data->client_sni &&
         SSL_set_tlsext_host_name(ssl, setup_data->client_sni) != 1) {
@@ -3644,6 +3659,7 @@ coap_dtls_new_client_session(coap_session_t *session) {
   SSL_set_app_data(ssl, session);
   SSL_set_options(ssl, SSL_OP_COOKIE_EXCHANGE);
   SSL_set_mtu(ssl, (long)session->mtu);
+  SSL_set_alpn_protos(ssl, coap_alpn_dtls, sizeof(coap_alpn_dtls));
 
   if (!setup_client_ssl_session(session, ssl))
     goto error;
@@ -4011,6 +4027,14 @@ coap_tls_new_client_session(coap_session_t *session) {
   BIO_set_data(bio, session);
   SSL_set_bio(ssl, bio, bio);
   SSL_set_app_data(ssl, session);
+  if (session->proto == COAP_PROTO_TLS) {
+    SSL_set_alpn_protos(ssl, coap_alpn_tls, sizeof(coap_alpn_tls));
+  }
+#if COAP_WS_SUPPORT
+  if (session->proto == COAP_PROTO_WSS) {
+    SSL_set_alpn_protos(ssl, coap_alpn_wss, sizeof(coap_alpn_wss));
+  }
+#endif
 
   if (!setup_client_ssl_session(session, ssl))
     return 0;
