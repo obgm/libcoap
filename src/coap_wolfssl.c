@@ -1594,32 +1594,33 @@ tls_verify_call_back(int preverify_ok, WOLFSSL_X509_STORE_CTX *ctx) {
   /* Certificate - depth == 0 is the Client Cert */
   if (setup_data->validate_cn_call_back) {
     int length = wolfSSL_i2d_X509(x509, NULL);
+    uint8_t *base_buf;
+    uint8_t *base_buf2 = base_buf = length > 0 ? wolfssl_malloc(length) : NULL;
+    int ret;
 
-    if (length > 0) {
-      uint8_t *base_buf;
-      uint8_t *base_buf2 = base_buf = wolfssl_malloc(length);
-      int ret;
-
-      if (base_buf) {
-        /* base_buf2 gets moved to the end */
-        wolfSSL_i2d_X509(x509, &base_buf2);
+    if (base_buf) {
+      /* base_buf2 gets moved to the end */
+      ret = wolfSSL_i2d_X509(x509, &base_buf2);
+      if (ret == length) {
         coap_lock_callback_ret(ret,
                                setup_data->validate_cn_call_back(cn, base_buf, length, session,
                                                                  depth, preverify_ok,
                                                                  setup_data->cn_call_back_arg));
         if (!ret) {
-          if (depth == 0) {
-            wolfSSL_X509_STORE_CTX_set_error(ctx, X509_V_ERR_CERT_REJECTED);
-          } else {
-            wolfSSL_X509_STORE_CTX_set_error(ctx, X509_V_ERR_INVALID_CA);
-          }
+          err = (depth == 0) ? X509_V_ERR_CERT_REJECTED : X509_V_ERR_INVALID_CA;
+          wolfSSL_X509_STORE_CTX_set_error(ctx, err);
           preverify_ok = 0;
         }
-        wolfssl_free(base_buf);
       } else {
-        wolfSSL_X509_STORE_CTX_set_error(ctx, X509_V_ERR_UNSPECIFIED);
+        err = X509_V_ERR_UNSPECIFIED;
+        wolfSSL_X509_STORE_CTX_set_error(ctx, err);
         preverify_ok = 0;
       }
+      wolfssl_free(base_buf);
+    } else {
+      err = X509_V_ERR_UNSPECIFIED;
+      wolfSSL_X509_STORE_CTX_set_error(ctx, err);
+      preverify_ok = 0;
     }
   }
   if (!preverify_ok) {
