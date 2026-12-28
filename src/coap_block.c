@@ -330,8 +330,11 @@ coap_add_data_blocked_response(const coap_pdu_t *request,
     }
     if (!coap_digest_update(dctx, data, length))
       goto error;
-    if (!coap_digest_final(dctx, &digest))
+    /* coap_digest_final() always frees dctx, succeed or fail */
+    if (!coap_digest_final(dctx, &digest)) {
+      dctx = NULL;
       goto error;
+    }
     dctx = NULL;
     memcpy(&etag, digest.key, sizeof(etag));
 #if COAP_ETAG_MAX_BYTES != 8
@@ -939,8 +942,9 @@ coap_add_data_large_internal(coap_session_t *session,
 #if COAP_ETAG_MAX_BYTES != 8
               etag = etag >> 8*(8 - COAP_ETAG_MAX_BYTES);
 #endif
-              dctx = NULL;
             }
+            /* coap_digest_final() always frees dctx, succeed or fail */
+            dctx = NULL;
           }
           coap_digest_free(dctx);
         }
