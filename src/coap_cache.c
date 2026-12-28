@@ -138,15 +138,27 @@ coap_cache_derive_key_w_ignore(const coap_session_t *session,
   }
 
   /* The body of a FETCH payload is part of the cache key,
-   * see https://rfc-editor.org/rfc/rfc8132#section-2 */
+   * see https://rfc-editor.org/rfc/rfc8132#section-2
+   * Domain-separate and length-delimit the body.  Without this, a body
+   * whose bytes happen to match the digest encoding of an option
+   * (number, length, value) produces the same key as a request that
+   * carries that option and no body, so two semantically different
+   * FETCH requests collide in the proxy observe cache and in
+   * observation duplicate detection. */
   if (pdu->code == COAP_REQUEST_CODE_FETCH &&
       session_based != COAP_CACHE_IS_SESSION_BASED_NO_DATA) {
-    size_t len;
-    const uint8_t *data;
-    if (coap_get_data(pdu, &len, &data)) {
-      if (!coap_digest_update(dctx, data, len)) {
-        goto update_fail;
-      }
+    size_t len = 0;
+    const uint8_t *data = NULL;
+    uint8_t marker = 0xff;
+    uint64_t body_len;
+
+    (void)coap_get_data(pdu, &len, &data);
+    body_len = (uint64_t)len;
+    if (!coap_digest_update(dctx, &marker, sizeof(marker)) ||
+        !coap_digest_update(dctx, (const uint8_t *)&body_len,
+                            sizeof(body_len)) ||
+        (len && !coap_digest_update(dctx, data, len))) {
+      goto update_fail;
     }
   }
 

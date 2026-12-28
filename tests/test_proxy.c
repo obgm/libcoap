@@ -738,6 +738,73 @@ t_proxy_body_copy(void) {
   coap_session_release(incoming);
   coap_debug_set_packet_loss("0%");
 }
+
+/*
+ * A FETCH body must not be able to impersonate an option in the cache
+ * key.  The body below is byte for byte the digest encoding of a
+ * Uri-Query option (number, length, value), so without domain
+ * separation it collides with a request carrying that query and no
+ * body, which poisons the not session based proxy observe cache.
+ */
+static void
+t_proxy_cache_fetch_body_collision(void) {
+  static const uint16_t ignore[] = { COAP_OPTION_ETAG, COAP_OPTION_RTAG,
+                                     COAP_OPTION_BLOCK2, COAP_OPTION_Q_BLOCK2,
+                                     COAP_OPTION_OSCORE
+                                   };
+  uint8_t body[32] = { 0 };
+  size_t ofs = 0;
+  uint16_t number = COAP_OPTION_URI_QUERY;
+  uint32_t olen = 8;
+  uint8_t observe = 0;
+  coap_pdu_t *with_query;
+  coap_pdu_t *with_body;
+  coap_cache_key_t *key_query;
+  coap_cache_key_t *key_body;
+
+  memcpy(body + ofs, &number, sizeof(number));
+  ofs += sizeof(number);
+  memcpy(body + ofs, &olen, sizeof(olen));
+  ofs += sizeof(olen);
+  memcpy(body + ofs, "secret=1", 8);
+  ofs += 8;
+
+  with_query = coap_pdu_init(COAP_MESSAGE_CON, COAP_REQUEST_CODE_FETCH,
+                             0x1234, 512);
+  with_body = coap_pdu_init(COAP_MESSAGE_CON, COAP_REQUEST_CODE_FETCH,
+                            0x1235, 512);
+  CU_ASSERT_PTR_NOT_NULL(with_query);
+  CU_ASSERT_PTR_NOT_NULL(with_body);
+  if (!with_query || !with_body)
+    goto done;
+  coap_add_option(with_query, COAP_OPTION_OBSERVE, 1, &observe);
+  coap_add_option(with_query, COAP_OPTION_URI_PATH, 1,
+                  (const uint8_t *)"a");
+  coap_add_option(with_query, COAP_OPTION_URI_QUERY, 8,
+                  (const uint8_t *)"secret=1");
+  coap_add_option(with_body, COAP_OPTION_OBSERVE, 1, &observe);
+  coap_add_option(with_body, COAP_OPTION_URI_PATH, 1,
+                  (const uint8_t *)"a");
+  coap_add_data(with_body, ofs, body);
+
+  key_query = coap_cache_derive_key_w_ignore(NULL, with_query,
+                                             COAP_CACHE_NOT_SESSION_BASED,
+                                             ignore,
+                                             sizeof(ignore) / sizeof(ignore[0]));
+  key_body = coap_cache_derive_key_w_ignore(NULL, with_body,
+                                            COAP_CACHE_NOT_SESSION_BASED,
+                                            ignore,
+                                            sizeof(ignore) / sizeof(ignore[0]));
+  CU_ASSERT_PTR_NOT_NULL(key_query);
+  CU_ASSERT_PTR_NOT_NULL(key_body);
+  if (key_query && key_body)
+    CU_ASSERT(memcmp(key_query, key_body, sizeof(coap_cache_key_t)) != 0);
+  coap_delete_cache_key(key_query);
+  coap_delete_cache_key(key_body);
+done:
+  coap_delete_pdu(with_query);
+  coap_delete_pdu(with_body);
+}
 #endif /* COAP_PROXY_SUPPORT */
 
 /* This function creates a set of nodes for testing. These nodes
@@ -799,6 +866,7 @@ t_init_proxy_tests(void) {
   SESSION_TEST(suite, t_proxy_request_timer);
   SESSION_TEST(suite, t_proxy_cache_expire_wrap);
   SESSION_TEST(suite, t_proxy_observe_end);
+  SESSION_TEST(suite, t_proxy_cache_fetch_body_collision);
 #endif /* COAP_PROXY_SUPPORT */
 
   return suite;
