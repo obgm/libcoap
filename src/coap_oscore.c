@@ -55,8 +55,13 @@ coap_oscore_initiate(coap_session_t *session, coap_oscore_conf_t *oscore_conf) {
         coap_delete_oscore_conf(oscore_conf);
         return 0;
       }
+      if (!coap_prng_lkd(id_context->s, id_context->length)) {
+        coap_log_warn("OSCORE: No random data for ID1\n");
+        coap_delete_binary(id_context);
+        coap_delete_oscore_conf(oscore_conf);
+        return 0;
+      }
       coap_delete_bin_const(oscore_conf->id_context);
-      coap_prng_lkd(id_context->s, id_context->length);
       oscore_conf->id_context = (coap_bin_const_t *)id_context;
       session->b_2_step = COAP_OSCORE_B_2_STEP_1;
       coap_log_oscore("Appendix B.2 client step 1 (Generated ID1)\n");
@@ -1920,7 +1925,13 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
       goto error;
     }
 
-    coap_prng_lkd(&session->oscore_r2, sizeof(session->oscore_r2));
+    if (!coap_prng_lkd(&session->oscore_r2, sizeof(session->oscore_r2))) {
+      coap_log_warn("OSCORE: No random data for R2\n");
+      /* R2 is not set, so that the next request is handled as step 2 */
+      session->oscore_r2 = 0;
+      coap_delete_binary(kc);
+      goto error;
+    }
     memcpy(kc->s, &session->oscore_r2, sizeof(session->oscore_r2));
     memcpy(&kc->s[sizeof(session->oscore_r2)],
            cose->kid_context.s,
@@ -1975,7 +1986,16 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
       goto error;
     }
     memcpy(kc->s, cose->kid_context.s, cose->kid_context.length);
-    coap_prng_lkd(&kc->s[cose->kid_context.length], 8);
+    if (!coap_prng_lkd(&kc->s[cose->kid_context.length], 8)) {
+      coap_log_warn("OSCORE: No random data for R3\n");
+      /* ID Context stays as R2 || ID1, which the next request then uses */
+      coap_delete_binary(kc);
+      if (!coap_request)
+        coap_handle_event_lkd(session->context,
+                              COAP_EVENT_OSCORE_INTERNAL_ERROR,
+                              session);
+      goto error;
+    }
 
     oscore_update_ctx(osc_ctx, (coap_bin_const_t *)kc);
 
@@ -2035,7 +2055,11 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
           session->b_2_step = COAP_OSCORE_B_2_NONE;
           coap_log_oscore("Appendix B.2 server finished\n");
         }
-        coap_prng_lkd(rcp_ctx->echo_value, sizeof(rcp_ctx->echo_value));
+        if (!coap_prng_lkd(rcp_ctx->echo_value,
+                           sizeof(rcp_ctx->echo_value))) {
+          coap_log_warn("OSCORE: No random data for Echo\n");
+          goto error;
+        }
         coap_log_oscore("Appendix B.1.2 server plain response\n");
 
         build_and_send_error_pdu(session,

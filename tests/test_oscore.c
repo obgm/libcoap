@@ -3558,6 +3558,204 @@ t_oscore_first_wait(void) {
 fail:
   coap_free_context(l_ctx);
 }
+
+static int t_prng_fails;
+
+/*
+ * Application provided random number generator that can be made to fail.
+ * There is no way to put the default one back, so this one stays in use.
+ */
+static int
+t_prng(void *out, size_t len) {
+  uint8_t *buf = (uint8_t *)out;
+
+  if (t_prng_fails) {
+    /* What has been written before failing must not get used either */
+    memset(buf, 0xff, (len + 1) / 2);
+    return 0;
+  }
+  while (len--)
+    *buf++ = (uint8_t)(rand() >> 4);
+  return 1;
+}
+
+/* No Appendix B.2 client session if there is no random data for ID1 */
+static void
+t_oscore_no_random_id1(void) {
+  static const char conf_data[] =
+      "master_secret,hex,\"0102030405060708090a0b0c0d0e0f10\"\n"
+      "master_salt,hex,\"9e7ca92223786340\"\n"
+      "id_context,hex,\"37cbf3210017a2d3\"\n"
+      "sender_id,hex,\"\"\n"
+      "recipient_id,hex,\"01\"\n"
+      "rfc8613_b_2,bool,true\n";
+  const coap_str_const_t conf = { sizeof(conf_data) - 1,
+                                  (const uint8_t *)conf_data
+                                };
+  coap_context_t *l_ctx;
+  coap_oscore_conf_t *oscore_conf;
+  coap_session_t *l_session;
+  coap_address_t saddr;
+
+  coap_address_init(&saddr);
+  saddr.size = sizeof(struct sockaddr_in6);
+  saddr.addr.sin6.sin6_family = AF_INET6;
+  saddr.addr.sin6.sin6_addr = in6addr_loopback;
+  saddr.addr.sin6.sin6_port = htons(20024);
+
+  coap_set_prng(t_prng);
+  l_ctx = coap_new_context(NULL);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(l_ctx);
+
+  oscore_conf = coap_new_oscore_conf(conf, NULL, NULL, 0);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(oscore_conf);
+  t_prng_fails = 1;
+  l_session = coap_new_client_session_oscore(l_ctx, NULL, &saddr,
+                                             COAP_PROTO_UDP, oscore_conf);
+  t_prng_fails = 0;
+  CU_ASSERT_PTR_NULL(l_session);
+
+  oscore_conf = coap_new_oscore_conf(conf, NULL, NULL, 0);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(oscore_conf);
+  l_session = coap_new_client_session_oscore(l_ctx, NULL, &saddr,
+                                             COAP_PROTO_UDP, oscore_conf);
+  CU_ASSERT_PTR_NOT_NULL(l_session);
+
+fail:
+  coap_free_context(l_ctx);
+}
+
+static coap_layer_write_t t_client_write;
+static int t_client_writes;
+
+static ssize_t
+t_count_client_write(coap_session_t *session,
+                     const uint8_t *data, size_t datalen) {
+  t_client_writes++;
+  return t_client_write(session, data, datalen);
+}
+
+/*
+ * Do a request that needs another round trip because of the @p c_extra and
+ * @p s_extra configuration, with no random data for either the server or the
+ * client. It must stop there, and a new request has to work once there is
+ * random data again. By then the client has done @p total_writes.
+ */
+static void
+t_oscore_no_random(const char *c_extra, const char *s_extra,
+                   int server_fails, int total_writes) {
+  static const char conf_fmt[] =
+      "master_secret,hex,\"0102030405060708090a0b0c0d0e0f10\"\n"
+      "master_salt,hex,\"9e7ca92223786340\"\n"
+      "sender_id,hex,\"%s\"\n"
+      "recipient_id,hex,\"%s\"\n"
+      "%s";
+  char conf_data[256];
+  coap_str_const_t conf = { 0, (const uint8_t *)conf_data };
+  coap_context_t *s_ctx = NULL;
+  coap_context_t *c_ctx = NULL;
+  coap_oscore_conf_t *oscore_conf;
+  coap_resource_t *resource;
+  coap_session_t *c_session;
+  coap_address_t saddr;
+  coap_pdu_t *pdu;
+  uint8_t token;
+  int i;
+
+  coap_address_init(&saddr);
+  saddr.size = sizeof(struct sockaddr_in6);
+  saddr.addr.sin6.sin6_family = AF_INET6;
+  saddr.addr.sin6.sin6_addr = in6addr_loopback;
+  saddr.addr.sin6.sin6_port = htons(20025);
+
+  coap_set_prng(t_prng);
+  s_ctx = coap_new_context(NULL);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(s_ctx);
+  CU_ASSERT_PTR_NOT_NULL(coap_new_endpoint(s_ctx, &saddr, COAP_PROTO_UDP));
+  conf.length = snprintf(conf_data, sizeof(conf_data), conf_fmt, "01", "",
+                         s_extra);
+  oscore_conf = coap_new_oscore_conf(conf, NULL, NULL, 0);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(oscore_conf);
+  CU_ASSERT(coap_context_oscore_server(s_ctx, oscore_conf));
+  resource = coap_resource_init(coap_make_str_const("x"), 0);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(resource);
+  coap_register_handler(resource, COAP_REQUEST_GET, t_echo_get);
+  coap_add_resource(s_ctx, resource);
+
+  c_ctx = coap_new_context(NULL);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(c_ctx);
+  coap_register_response_handler(c_ctx, t_echo_response);
+  conf.length = snprintf(conf_data, sizeof(conf_data), conf_fmt, "", "01",
+                         c_extra);
+  oscore_conf = coap_new_oscore_conf(conf, NULL, NULL, 0);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(oscore_conf);
+  c_session = coap_new_client_session_oscore(c_ctx, NULL, &saddr,
+                                             COAP_PROTO_UDP, oscore_conf);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(c_session);
+  t_client_write = c_session->sock.lfunc[COAP_LAYER_SESSION].l_write;
+  c_session->sock.lfunc[COAP_LAYER_SESSION].l_write = t_count_client_write;
+
+  t_client_writes = 0;
+  t_echo_content = 0;
+  for (token = 1; token <= 2; token++) {
+    pdu = coap_new_pdu(COAP_MESSAGE_CON, COAP_REQUEST_CODE_GET, c_session);
+    FailIf_CU_ASSERT_PTR_NOT_NULL(pdu);
+    coap_add_token(pdu, 1, &token);
+    coap_add_option(pdu, COAP_OPTION_URI_PATH, 1, (const uint8_t *)"x");
+    CU_ASSERT(coap_send(c_session, pdu) != COAP_INVALID_MID);
+    /* Else the second request is held back until the first timeout */
+    c_session->doing_first = 0;
+
+    for (i = 0; i < 20 && t_echo_content == 0; i++) {
+      t_prng_fails = token == 1 && server_fails;
+      coap_io_process(s_ctx, 10);
+      t_prng_fails = token == 1 && !server_fails;
+      coap_io_process(c_ctx, 10);
+    }
+    t_prng_fails = 0;
+    if (token == 1) {
+      /* Just the request, nothing in reply to a server challenge */
+      CU_ASSERT(t_client_writes == 1);
+      CU_ASSERT(t_echo_content == 0);
+      t_echo_content = 0;
+    }
+  }
+  CU_ASSERT(t_echo_content == 1);
+  CU_ASSERT(t_client_writes == total_writes);
+
+fail:
+  coap_free_context(c_ctx);
+  coap_free_context(s_ctx);
+}
+
+/*
+ * No Appendix B.1.2 challenge if there is no random data for Echo.
+ * The second request is then sent again with Echo.
+ */
+static void
+t_oscore_no_random_echo(void) {
+  t_oscore_no_random("", "rfc8613_b_1_2,bool,true\n", 1, 3);
+}
+
+/*
+ * No Appendix B.2 server response if there is no random data for R2.
+ * The second request is then sent again with R2 || R3, and with Echo.
+ */
+static void
+t_oscore_no_random_r2(void) {
+  t_oscore_no_random("rfc8613_b_2,bool,true\n", "rfc8613_b_2,bool,true\n",
+                     1, 4);
+}
+
+/*
+ * No Appendix B.2 second client request if there is no random data for R3.
+ * The second request then uses R2 || ID1, and is sent again with Echo.
+ */
+static void
+t_oscore_no_random_r3(void) {
+  t_oscore_no_random("rfc8613_b_2,bool,true\n", "rfc8613_b_2,bool,true\n",
+                     0, 3);
+}
 #endif /* COAP_CLIENT_SUPPORT */
 
 /*
@@ -3851,6 +4049,10 @@ t_init_oscore_tests(void) {
     OSCORE_TEST(t_oscore_echo_nstart);
     OSCORE_TEST(iot_oscore_echo_duplicate_request);
     OSCORE_TEST(t_oscore_first_wait);
+    OSCORE_TEST(t_oscore_no_random_id1);
+    OSCORE_TEST(t_oscore_no_random_echo);
+    OSCORE_TEST(t_oscore_no_random_r2);
+    OSCORE_TEST(t_oscore_no_random_r3);
 #endif /* COAP_CLIENT_SUPPORT */
   }
 

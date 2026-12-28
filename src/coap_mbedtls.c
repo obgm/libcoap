@@ -2267,7 +2267,10 @@ coap_dtls_new_mbedtls_env(coap_session_t *c_session,
          * to use RFC9146 extension ID of 54, rather than the draft version -05
          * value of 254.
          */
-        coap_prng_lkd(cid, sizeof(cid));
+        if (!coap_prng_lkd(cid, sizeof(cid))) {
+          coap_log_warn("No random data for DTLS Connection ID\n");
+          goto fail;
+        }
         mbedtls_ssl_set_cid(&m_env->ssl, MBEDTLS_SSL_CID_ENABLED, cid,
                             sizeof(cid));
         c_session->client_cid = coap_new_bin_const(cid, sizeof(cid));
