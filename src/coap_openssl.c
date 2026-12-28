@@ -4800,6 +4800,7 @@ fix_private_key_info(EVP_PKEY *pri_key, coap_crypto_pri_key_t *local) {
   if (length <= 0)
     goto error;
   local->pri_der = (coap_bin_const_t *)dummy;
+  dummy = NULL;
 
   /* Get the Raw version */
   size = 64;
@@ -4987,6 +4988,7 @@ coap_crypto_duplicate_private_key(coap_crypto_pri_key_t *key) {
           coap_new_bin_const(key->pri_raw->s, key->pri_raw->length);
       if (new_key->pri_raw == NULL) {
         coap_delete_bin_const(new_key->pri_der);
+        new_key->pri_der = NULL;
         goto error;
       }
     }
@@ -5192,6 +5194,7 @@ coap_crypto_read_asn1_public_cred(coap_bin_const_t *binary,
   if (pub_key == NULL)
     goto error;
   X509_free(x509);
+  x509 = NULL;
 
   if (fix_public_key_info(pub_key, binary, local) == 0)
     goto error;
@@ -5295,6 +5298,7 @@ coap_crypto_duplicate_public_cred(coap_crypto_cred_t *key) {
           coap_new_bin_const(key->cert_der->s, key->cert_der->length);
       if (new_key->cert_der == NULL) {
         coap_delete_bin_const(new_key->pub_der);
+        new_key->pub_der = NULL;
         goto error;
       }
     }
