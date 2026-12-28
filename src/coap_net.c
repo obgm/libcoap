@@ -1707,6 +1707,47 @@ coap_client_delay_first(coap_session_t *session) {
 }
 
 /*
+ * RFC 7252 section 5.9: a 4.xx or 5.xx response code that is not registered
+ * in the IANA CoAP Response Codes registry is treated as the generic class
+ * code 4.00 or 5.00.
+ *
+ * Returns the code to deliver (the input code if it is registered or not
+ * a 4.xx/5.xx code).
+ */
+static uint8_t
+coap_normalize_error_code(uint8_t code) {
+  static const uint8_t registered_4xx[] = {
+    COAP_RESPONSE_CODE(400), COAP_RESPONSE_CODE(401), COAP_RESPONSE_CODE(402),
+    COAP_RESPONSE_CODE(403), COAP_RESPONSE_CODE(404), COAP_RESPONSE_CODE(405),
+    COAP_RESPONSE_CODE(406), COAP_RESPONSE_CODE(408), COAP_RESPONSE_CODE(409),
+    COAP_RESPONSE_CODE(412), COAP_RESPONSE_CODE(413), COAP_RESPONSE_CODE(415),
+    COAP_RESPONSE_CODE(422), COAP_RESPONSE_CODE(429)
+  };
+  static const uint8_t registered_5xx[] = {
+    COAP_RESPONSE_CODE(500), COAP_RESPONSE_CODE(501), COAP_RESPONSE_CODE(502),
+    COAP_RESPONSE_CODE(503), COAP_RESPONSE_CODE(504), COAP_RESPONSE_CODE(505),
+    COAP_RESPONSE_CODE(508)
+  };
+  size_t i;
+
+  if (COAP_RESPONSE_CLASS(code) == 4) {
+    for (i = 0; i < sizeof(registered_4xx); i++) {
+      if (registered_4xx[i] == code)
+        return code;
+    }
+    return COAP_RESPONSE_CODE(400);
+  }
+  if (COAP_RESPONSE_CLASS(code) == 5) {
+    for (i = 0; i < sizeof(registered_5xx); i++) {
+      if (registered_5xx[i] == code)
+        return code;
+    }
+    return COAP_RESPONSE_CODE(500);
+  }
+  return code;
+}
+
+/*
  * return  0 Invalid
  *         1 Valid
  */
@@ -5136,6 +5177,9 @@ coap_dispatch_pdu(coap_context_t *context, coap_session_t *session,
     coap_remove_from_queue(&context->sendqueue, session, pdu->mid, &pdu->actual_token, &sent);
     goto cleanup;
   }
+
+  /* Unregistered 4.xx/5.xx codes are delivered as 4.00/5.00 (RFC 7252 5.9) */
+  pdu->code = coap_normalize_error_code(pdu->code);
 
   coap_option_filter_clear(&opt_filter);
 

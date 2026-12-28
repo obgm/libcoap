@@ -329,6 +329,68 @@ t_sendqueue11(void) {
   CU_ASSERT_PTR_NULL(ctx->sendqueue);
 }
 
+static uint8_t t_sendqueue12_seen_code;
+static unsigned int t_sendqueue12_calls;
+
+static coap_response_t
+t_sendqueue12_handler(coap_session_t *sess, const coap_pdu_t *sent,
+                      const coap_pdu_t *received, const coap_mid_t mid) {
+  (void)sess;
+  (void)sent;
+  (void)mid;
+  t_sendqueue12_seen_code = received->code;
+  t_sendqueue12_calls++;
+  return COAP_RESPONSE_OK;
+}
+
+/*
+ * RFC 7252 5.9: an unregistered 4.xx response code (4.31 here) must reach
+ * the client response handler as the generic 4.00.
+ */
+static void
+t_sendqueue12(void) {
+  int result;
+  coap_queue_t *queued = NULL;
+  coap_pdu_t *sent_pdu = NULL;
+  /* Piggybacked response 4.31 (0x9F), no token, mid 0x1234 */
+  uint8_t resp_data[] = { 0x60 | 0x00, 0x9F, 0x12, 0x34 };
+  coap_response_handler_t saved = ctx->response_cb;
+
+  CU_ASSERT_PTR_NULL(ctx->sendqueue);
+
+  queued = coap_new_node();
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(queued);
+
+  sent_pdu = coap_pdu_init(COAP_MESSAGE_CON,
+                           COAP_REQUEST_CODE_GET,
+                           0x1234,
+                           64);
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL_Code(sent_pdu, coap_delete_node(queued));
+
+  queued->next = NULL;
+  queued->session = coap_session_reference(session);
+  queued->pdu = sent_pdu;
+  queued->id = 0x1234;
+  queued->t = timestamp[1];
+
+  result = coap_insert_node(&ctx->sendqueue, queued);
+  CU_ASSERT(result > 0);
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(ctx->sendqueue);
+
+  t_sendqueue12_seen_code = 0;
+  t_sendqueue12_calls = 0;
+  coap_register_response_handler(ctx, t_sendqueue12_handler);
+
+  session->state = COAP_SESSION_STATE_ESTABLISHED;
+  coap_lock_lock(return);
+  coap_handle_dgram(ctx, session, resp_data, sizeof(resp_data));
+  coap_lock_unlock();
+
+  coap_register_response_handler(ctx, saved);
+  CU_ASSERT_EQUAL(t_sendqueue12_calls, 1);
+  CU_ASSERT_EQUAL(t_sendqueue12_seen_code, COAP_RESPONSE_CODE(400));
+}
+
 static unsigned int
 t_sendqueue_wait_ms(coap_tick_t basetime, coap_tick_t now) {
   coap_context_t *context = coap_new_context(NULL);
@@ -475,6 +537,7 @@ t_init_sendqueue_tests(void) {
   SENDQUEUE_TEST(suite, t_sendqueue9);
   SENDQUEUE_TEST(suite, t_sendqueue10);
   SENDQUEUE_TEST(suite, t_sendqueue11);
+  SENDQUEUE_TEST(suite, t_sendqueue12);
   SENDQUEUE_TEST(suite, t_sendqueue_basetime_wrap);
 
   return suite;
