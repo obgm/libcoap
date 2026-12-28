@@ -175,9 +175,9 @@ typedef int coap_mutex_t;
 extern coap_mutex_t m_show_pdu;
 extern coap_mutex_t m_log_impl;
 extern coap_mutex_t m_io_threads;
-extern coap_mutex_t m_mem_track;
 
 #endif /* COAP_THREAD_SAFE */
+extern coap_mutex_t m_mem_track;
 
 #ifdef __cplusplus
 }

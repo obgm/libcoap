@@ -5926,8 +5926,8 @@ coap_lock_t global_lock;
 coap_mutex_t m_show_pdu;
 coap_mutex_t m_log_impl;
 coap_mutex_t m_io_threads;
-coap_mutex_t m_mem_track;
 #endif /* COAP_THREAD_SAFE */
+coap_mutex_t m_mem_track;
 
 void
 coap_startup(void) {
@@ -5945,8 +5945,8 @@ coap_startup(void) {
   coap_mutex_init(&m_show_pdu);
   coap_mutex_init(&m_log_impl);
   coap_mutex_init(&m_io_threads);
-  coap_mutex_init(&m_mem_track);
 #endif /* COAP_THREAD_SAFE */
+  coap_mutex_init(&m_mem_track);
 
 #if defined(HAVE_WINSOCK2_H)
   WORD wVersionRequested = MAKEWORD(2, 2);
@@ -6007,8 +6007,8 @@ coap_cleanup(void) {
   coap_mutex_destroy(&m_show_pdu);
   coap_mutex_destroy(&m_log_impl);
   coap_mutex_destroy(&m_io_threads);
-  coap_mutex_destroy(&m_mem_track);
 #endif /* COAP_THREAD_SAFE */
+  coap_mutex_destroy(&m_mem_track);
 }
 
 void
