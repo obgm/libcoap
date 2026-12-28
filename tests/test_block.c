@@ -418,6 +418,54 @@ done:
   coap_free_context(l_ctx);
 }
 
+/* A cancel is sent as is if there is no observation that it can end. */
+static void
+t_block_cancel_observe_unknown(void) {
+  coap_context_t *l_ctx;
+  coap_session_t *l_session;
+  coap_address_t saddr;
+  coap_pdu_t *pdu;
+  coap_mid_t mid;
+  coap_binary_t tok;
+  uint8_t token = 0x5d;
+  uint8_t cancel = COAP_OBSERVE_CANCEL;
+
+  coap_address_init(&saddr);
+  saddr.size = sizeof(struct sockaddr_in6);
+  saddr.addr.sin6.sin6_family = AF_INET6;
+  saddr.addr.sin6.sin6_addr = in6addr_loopback;
+  saddr.addr.sin6.sin6_port = htons(20014);
+
+  l_ctx = coap_new_context(NULL);
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(l_ctx);
+  coap_context_set_block_mode(l_ctx, COAP_BLOCK_USE_LIBCOAP);
+  /* Something to receive the request so that the send succeeds */
+  CU_ASSERT_PTR_NOT_NULL(coap_new_endpoint(l_ctx, &saddr, COAP_PROTO_UDP));
+  l_session = coap_new_client_session(l_ctx, NULL, &saddr, COAP_PROTO_UDP);
+  CU_ASSERT_PTR_NOT_NULL(l_session);
+  if (!l_session)
+    goto done;
+
+  tok.length = 1;
+  tok.s = &token;
+  CU_ASSERT(coap_cancel_observe(l_session, &tok, COAP_MESSAGE_CON) == 0);
+
+  pdu = coap_pdu_init(COAP_MESSAGE_CON, COAP_REQUEST_CODE_GET,
+                      coap_new_message_id(l_session),
+                      coap_session_max_pdu_size(l_session));
+  CU_ASSERT_PTR_NOT_NULL(pdu);
+  if (!pdu)
+    goto done;
+  mid = coap_pdu_get_mid(pdu);
+  coap_add_token(pdu, 1, &token);
+  coap_add_option(pdu, COAP_OPTION_OBSERVE, 1, &cancel);
+  CU_ASSERT(coap_send(l_session, pdu) == mid);
+  CU_ASSERT(l_ctx->sendqueue && l_ctx->sendqueue->id == mid);
+
+done:
+  coap_free_context(l_ctx);
+}
+
 /* A request built by coap_add_data_large_request_app() for a single
  * block chosen by the application must get that block from the
  * application callback. */
@@ -2341,6 +2389,7 @@ t_init_block_tests(void) {
 #endif /* COAP_OSCORE_SUPPORT */
   BLOCK_TEST(suite, t_block_echo_get_func);
   BLOCK_TEST(suite, t_block_cancel_observe_get_func);
+  BLOCK_TEST(suite, t_block_cancel_observe_unknown);
   BLOCK_TEST(suite, t_block_large_app_block_num);
 #if !COAP_DISABLE_TCP && COAP_IPV4_SUPPORT
   BLOCK_TEST(suite, t_block_bert_callback_put);

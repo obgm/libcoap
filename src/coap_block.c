@@ -572,6 +572,7 @@ int
 coap_cancel_observe_lkd(coap_session_t *session, coap_binary_t *token,
                         coap_pdu_type_t type) {
   coap_lg_crcv_t *lg_crcv, *q;
+  int cancelled = 0;
 
   assert(session);
   if (!session)
@@ -659,10 +660,11 @@ coap_cancel_observe_lkd(coap_session_t *session, coap_binary_t *token,
 #endif /* ! COAP_Q_BLOCK_SUPPORT */
         if (mid == COAP_INVALID_MID)
           break;
+        cancelled = 1;
       }
     }
   }
-  return 1;
+  return cancelled;
 }
 
 coap_lg_crcv_t *
