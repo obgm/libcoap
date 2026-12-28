@@ -378,6 +378,66 @@ t_parse_pdu_signaling_elective_option(void) {
     CU_ASSERT(coap_opt_length(option) == 4);
 }
 
+#if !COAP_DISABLE_TCP
+static void
+t_parse_size_extended_token(void) {
+  /*
+   * TCP Len < 13 uses a 2 byte header. TKL 13 needs one more byte and
+   * TKL 14 needs two more. A buffer that only holds the header must be
+   * rejected instead of reading past the end.
+   */
+  uint8_t short_tkl13[] = { 0x7d, 0x01 };
+  uint8_t full_tkl13[] = { 0x7d, 0x01, 0x00 };
+  uint8_t short_tkl14[] = { 0x7e, 0x01, 0x00 };
+  uint8_t full_tkl14[] = { 0x7e, 0x01, 0x00, 0x00 };
+  /* Len 13 uses a 3 byte header. TKL 13 still needs the length byte. */
+  uint8_t short_len13[] = { 0xdd, 0x00, 0x01 };
+  uint8_t full_len13[] = { 0xdd, 0x00, 0x01, 0x02 };
+  /* Len 14 uses a 4 byte header. TKL 14 needs two length bytes. */
+  uint8_t short_len14[] = { 0xee, 0x00, 0x01, 0x01, 0x00 };
+  uint8_t full_len14[] = { 0xee, 0x00, 0x01, 0x01, 0x00, 0x00 };
+  /* Len 15 uses a 6 byte header. TKL 14 needs two length bytes. */
+  uint8_t short_len15[] = { 0xfe, 0x00, 0x00, 0x00, 0x01, 0x01, 0x00 };
+  uint8_t full_len15[] = { 0xfe, 0x00, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00 };
+  /* Ordinary TKL does not need extra bytes. */
+  uint8_t plain[] = { 0x71, 0x01 };
+
+  CU_ASSERT(coap_pdu_parse_header_size(COAP_PROTO_TCP, short_tkl13) == 2);
+  CU_ASSERT(coap_pdu_parse_size(COAP_PROTO_TCP, short_tkl13,
+                                sizeof(short_tkl13)) == 0);
+  /* Len 7, token length 0 + 13, plus the extended length byte. */
+  CU_ASSERT(coap_pdu_parse_size(COAP_PROTO_TCP, full_tkl13,
+                                sizeof(full_tkl13)) == 7 + 13 + 1);
+
+  CU_ASSERT(coap_pdu_parse_size(COAP_PROTO_TCP, short_tkl14,
+                                sizeof(short_tkl14)) == 0);
+  CU_ASSERT(coap_pdu_parse_size(COAP_PROTO_TCP, full_tkl14,
+                                sizeof(full_tkl14)) == 7 + 269 + 2);
+
+  CU_ASSERT(coap_pdu_parse_header_size(COAP_PROTO_TCP, short_len13) == 3);
+  CU_ASSERT(coap_pdu_parse_size(COAP_PROTO_TCP, short_len13,
+                                sizeof(short_len13)) == 0);
+  /* Len field 0 means message size 13, token length 2 + 13, plus 1. */
+  CU_ASSERT(coap_pdu_parse_size(COAP_PROTO_TCP, full_len13,
+                                sizeof(full_len13)) == 13 + 15 + 1);
+
+  CU_ASSERT(coap_pdu_parse_header_size(COAP_PROTO_TCP, short_len14) == 4);
+  CU_ASSERT(coap_pdu_parse_size(COAP_PROTO_TCP, short_len14,
+                                sizeof(short_len14)) == 0);
+  /* Len field 1 means message size 270, token length 0 + 269, plus 2. */
+  CU_ASSERT(coap_pdu_parse_size(COAP_PROTO_TCP, full_len14,
+                                sizeof(full_len14)) == 270 + 269 + 2);
+
+  CU_ASSERT(coap_pdu_parse_header_size(COAP_PROTO_TCP, short_len15) == 6);
+  CU_ASSERT(coap_pdu_parse_size(COAP_PROTO_TCP, short_len15,
+                                sizeof(short_len15)) == 0);
+  CU_ASSERT(coap_pdu_parse_size(COAP_PROTO_TCP, full_len15,
+                                sizeof(full_len15)) == 65806 + 269 + 2);
+
+  CU_ASSERT(coap_pdu_parse_size(COAP_PROTO_TCP, plain, sizeof(plain)) == 7 + 1);
+}
+#endif /* !COAP_DISABLE_TCP */
+
 static void
 t_parse_pdu11(void) {
   uint8_t teststr[] = {  0x60, 0x00, 0x12, 0x34 };
@@ -1860,6 +1920,9 @@ t_init_pdu_tests(void) {
   PDU_TEST(suite[0], t_parse_pdu10);
   PDU_TEST(suite[0], t_parse_pdu_elective_option_length);
   PDU_TEST(suite[0], t_parse_pdu_signaling_elective_option);
+#if !COAP_DISABLE_TCP
+  PDU_TEST(suite[0], t_parse_size_extended_token);
+#endif /* !COAP_DISABLE_TCP */
   PDU_TEST(suite[0], t_parse_pdu11);
   PDU_TEST(suite[0], t_parse_pdu12);
   PDU_TEST(suite[0], t_parse_pdu13);
