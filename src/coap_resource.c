@@ -347,8 +347,12 @@ coap_resource_init(coap_str_const_t *uri_path, int flags) {
       uri_path = coap_new_str_const(null_path->s, null_path->length);
     }
 
-    if (uri_path)
-      r->uri_path = uri_path;
+    if (!uri_path) {
+      coap_log_debug("coap_resource_init: no memory left\n");
+      coap_free_type(COAP_RESOURCE, r);
+      return NULL;
+    }
+    r->uri_path = uri_path;
 
     r->flags = flags;
     r->observe = 2;
@@ -488,6 +492,7 @@ coap_add_attr(coap_resource_t *resource,
               coap_str_const_t *val,
               int flags) {
   coap_attr_t *attr;
+  int have_val = val != NULL;
 
   if (!resource || !name)
     return NULL;
@@ -508,6 +513,17 @@ coap_add_attr(coap_resource_t *resource,
     attr->value = val;
 
     attr->flags = flags;
+
+    if (!attr->name || (have_val && !attr->value)) {
+      /* Only free the copies: the caller keeps what it wanted released later */
+      if (!(flags & COAP_ATTR_FLAGS_RELEASE_NAME))
+        coap_delete_str_const(name);
+      if (!(flags & COAP_ATTR_FLAGS_RELEASE_VALUE))
+        coap_delete_str_const(val);
+      coap_free_type(COAP_RESOURCEATTR, attr);
+      coap_log_debug("coap_add_attr: no memory left\n");
+      return NULL;
+    }
 
     /* add attribute to resource list */
     LL_PREPEND(resource->link_attr, attr);
