@@ -246,7 +246,8 @@ size_t coap_pdu_parse_header_size(coap_proto_t proto,
 
 /**
  * Parses @p data to extract the message size.
- * @p length must be at least coap_pdu_parse_header_size(proto, data).
+ * @p length must cover the TCP header and, when TKL is 13 or 14, the
+ * extended token length byte or bytes that follow the header.
  * This function returns @c 0 on error or a number greater than zero on success.
  *
  * @param proto  Session's protocol

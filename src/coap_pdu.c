@@ -1139,8 +1139,9 @@ coap_pdu_parse_size(coap_proto_t proto,
 
   uint64_t size = 0;
   const uint8_t *token_start = NULL;
+  size_t header_size = coap_pdu_parse_header_size(proto, data);
 
-  if (coap_pdu_parse_header_size(proto, data) > length)
+  if (header_size > length)
     return 0;
 
   if ((proto == COAP_PROTO_TCP || proto == COAP_PROTO_TLS) && length >= 1) {
@@ -1152,24 +1153,27 @@ coap_pdu_parse_size(coap_proto_t proto,
     if (tkl > COAP_TOKEN_EXT_2B_TKL)
       return 0;
 
+    /*
+     * TKL 13 and 14 store the token length in 1 or 2 bytes after the
+     * TCP header. Those bytes are not part of header_size.
+     */
+    if (length < header_size + extra_for_tkl)
+      return 0;
+
     if (len < 13) {
       size = len;
       token_start = &data[2];
-    } else if (length >= (2 + extra_for_tkl)) {
-      if (len==13) {
-        size = (size_t)data[1] + COAP_MESSAGE_SIZE_OFFSET_TCP8;
-        token_start = &data[3];
-      } else if (length >= (3 + extra_for_tkl)) {
-        if (len==14) {
-          size = ((size_t)data[1] << 8) + data[2] + COAP_MESSAGE_SIZE_OFFSET_TCP16;
-          token_start = &data[4];
-        } else if (length >= (5 + extra_for_tkl)) {
-          /* Need to handle 32 bit size_t */
-          size = ((uint64_t)data[1] << 24) + ((uint64_t)data[2] << 16)
-                 + ((uint64_t)data[3] << 8) + data[4] + COAP_MESSAGE_SIZE_OFFSET_TCP32;
-          token_start = &data[6];
-        }
-      }
+    } else if (len==13) {
+      size = (size_t)data[1] + COAP_MESSAGE_SIZE_OFFSET_TCP8;
+      token_start = &data[3];
+    } else if (len==14) {
+      size = ((size_t)data[1] << 8) + data[2] + COAP_MESSAGE_SIZE_OFFSET_TCP16;
+      token_start = &data[4];
+    } else {
+      /* Need to handle 32 bit size_t */
+      size = ((uint64_t)data[1] << 24) + ((uint64_t)data[2] << 16)
+             + ((uint64_t)data[3] << 8) + data[4] + COAP_MESSAGE_SIZE_OFFSET_TCP32;
+      token_start = &data[6];
     }
     if (token_start) {
       /* account for the token length */
