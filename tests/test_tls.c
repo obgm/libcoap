@@ -1693,6 +1693,18 @@ finish:
     coap_free_context(client_ctx);
 }
 
+static const char t_tls_other_ca_crt[] =
+    "-----BEGIN CERTIFICATE-----\n"
+    "MIIBeDCCAR2gAwIBAgIUSvFIPNNZuckUgyYKKz4fyKxm2zAwCgYIKoZIzj0EAwIw\n"
+    "EDEOMAwGA1UEAwwFdC1jYTIwIBcNMjYxMDE0MTMzMjI3WhgPMjEyNjA5MjAxMzMy\n"
+    "MjdaMBAxDjAMBgNVBAMMBXQtY2EyMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE\n"
+    "lU5m6nd4oGMVRUT4K/zzmAsDPNlfHnVT3zm8w1kJlsc6TKjGOO0mODzSQO2FSunw\n"
+    "38OmbTaHH00XSWYp9MAZaqNTMFEwHQYDVR0OBBYEFFQ1Yc1WW1NG+t/JpeSIacrP\n"
+    "/XUmMB8GA1UdIwQYMBaAFFQ1Yc1WW1NG+t/JpeSIacrP/XUmMA8GA1UdEwEB/wQF\n"
+    "MAMBAf8wCgYIKoZIzj0EAwIDSQAwRgIhAKu9+NHXUjQgQkIyYreODBQNpkbnz+VF\n"
+    "HxeCBsKMoo+dAiEA6gz643z839ui5mNGtExdgLes2ZGhmXeUbUOqBLqdIFM=\n"
+    "-----END CERTIFICATE-----\n";
+
 typedef struct {
   int reject_leaf;
   int leaf_calls;
@@ -1788,6 +1800,90 @@ t_tls_cn_cb_run(int reject_leaf) {
     CU_ASSERT(cb_state.leaf_calls >= 1);
     CU_ASSERT(client_session->state == COAP_SESSION_STATE_ESTABLISHED);
   }
+
+finish:
+  if (client_session)
+    coap_session_release(client_session);
+  if (client_ctx)
+    coap_free_context(client_ctx);
+  if (server_ctx)
+    coap_free_context(server_ctx);
+}
+
+/*
+ * Verify that a certificate from another CA is refused, whatever the allow_*
+ * settings are.
+ */
+static void
+t_tls_unknown_ca(void) {
+  coap_context_t *server_ctx = NULL;
+  coap_context_t *client_ctx = NULL;
+  coap_session_t *client_session = NULL;
+  coap_endpoint_t *endpoint;
+  coap_address_t listen_addr;
+  coap_dtls_pki_t spki;
+  coap_dtls_pki_t cpki;
+  coap_tls_version_t *version;
+  int established = 0;
+  unsigned int i;
+
+  if (!coap_dtls_is_supported() || !coap_dtls_pki_is_supported())
+    return;
+  version = coap_get_tls_library_version();
+  if (version && version->type == COAP_TLS_LIBRARY_TINYDTLS)
+    return;
+
+  server_ctx = coap_new_context(NULL);
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(server_ctx);
+  memset(&spki, 0, sizeof(spki));
+  spki.version = COAP_DTLS_PKI_SETUP_VERSION;
+  t_tls_sni_set_key(&spki.pki_key, t_tls_sni_server_crt,
+                    t_tls_sni_server_key_pem);
+  CU_ASSERT(coap_context_set_pki(server_ctx, &spki) == 1);
+
+  t_tls_init_address(&listen_addr, 0);
+  endpoint = coap_new_endpoint(server_ctx, &listen_addr, COAP_PROTO_DTLS);
+  if (!endpoint) {
+    CU_ASSERT_PTR_NOT_NULL(endpoint);
+    goto finish;
+  }
+
+  client_ctx = coap_new_context(NULL);
+  if (!client_ctx) {
+    CU_ASSERT_PTR_NOT_NULL(client_ctx);
+    goto finish;
+  }
+  memset(&cpki, 0, sizeof(cpki));
+  cpki.version = COAP_DTLS_PKI_SETUP_VERSION;
+  cpki.verify_peer_cert = 1;
+  cpki.allow_self_signed = 1;
+  cpki.allow_expired_certs = 1;
+  cpki.allow_no_crl = 1;
+  cpki.allow_expired_crl = 1;
+  cpki.allow_bad_md_hash = 1;
+  cpki.allow_short_rsa_length = 1;
+  cpki.allow_sni_cn_mismatch = 1;
+  t_tls_sni_set_key(&cpki.pki_key, t_tls_sni_client_crt,
+                    t_tls_sni_client_key_pem);
+  cpki.pki_key.key.define.ca.s_byte = t_tls_other_ca_crt;
+  cpki.pki_key.key.define.ca_len = sizeof(t_tls_other_ca_crt);
+
+  client_session = coap_new_client_session_pki3(client_ctx, NULL,
+                                                &endpoint->bind_addr,
+                                                COAP_PROTO_DTLS, &cpki,
+                                                NULL, NULL, NULL);
+  if (!client_session) {
+    CU_ASSERT_PTR_NOT_NULL(client_session);
+    goto finish;
+  }
+  for (i = 0; i < 150 && !established; i++) {
+    t_tls_io_process_pair(server_ctx, client_ctx, 1, 5);
+    if (client_session->state == COAP_SESSION_STATE_NONE)
+      break;
+    established = client_session->state == COAP_SESSION_STATE_ESTABLISHED;
+  }
+  CU_ASSERT(!established);
+  CU_ASSERT(client_session->state == COAP_SESSION_STATE_NONE);
 
 finish:
   if (client_session)
@@ -1994,6 +2090,7 @@ t_init_tls_tests(void) {
   TLS_TEST(suite, t_tls18);
   TLS_TEST(suite, t_tls19);
   TLS_TEST(suite, t_tls_cn_cb_reject);
+  TLS_TEST(suite, t_tls_unknown_ca);
 #ifdef COAP_WITH_LIBGNUTLS
   TLS_TEST(suite, t_tls_gnutls_pkcs8_rpk);
 #endif /* COAP_WITH_LIBGNUTLS */

@@ -1627,7 +1627,6 @@ tls_verify_call_back(int preverify_ok, WOLFSSL_X509_STORE_CTX *ctx) {
     switch (err) {
     case X509_V_ERR_CERT_NOT_YET_VALID:
     case X509_V_ERR_CERT_HAS_EXPIRED:
-    case ASN_NO_SIGNER_E:
     case ASN_AFTER_DATE_E:
       if (setup_data->allow_expired_certs)
         preverify_ok = 1;
@@ -1650,6 +1649,7 @@ tls_verify_call_back(int preverify_ok, WOLFSSL_X509_STORE_CTX *ctx) {
         preverify_ok = 1;
       break;
     case X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY:
+    case ASN_NO_SIGNER_E: /* Same, if wolfSSL does not use OpenSSL error codes */
     case X509_V_ERR_UNABLE_TO_VERIFY_LEAF_SIGNATURE:
     case X509_V_ERR_AKID_SKID_MISMATCH:
       if (!setup_data->verify_peer_cert)
