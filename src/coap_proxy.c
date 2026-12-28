@@ -913,7 +913,9 @@ coap_proxy_call_response_handler(coap_session_t *session, const coap_pdu_t *sent
     resp_pdu->type = COAP_MESSAGE_CON;
   }
 
-  if (coap_get_data_large(rcvd, &size, &data, &offset, &total)) {
+  /* The text of an error is not part of the body that a block was asked for */
+  if (coap_get_data_large(rcvd, &size, &data, &offset, &total) &&
+      (COAP_RESPONSE_CLASS(rcvd->code) == 2 || !coap_add_data(resp_pdu, size, data))) {
     uint16_t media_type = 0;
     coap_opt_t *option;
     coap_bin_const_t *body;
@@ -940,8 +942,9 @@ coap_proxy_call_response_handler(coap_session_t *session, const coap_pdu_t *sent
                                           body->s,
                                           coap_proxy_free_response_data,
                                           body)) {
+      /* resp_pdu has been changed to the error to send back */
       coap_log_debug("coap_proxy_call_response_handler: add data error\n");
-      goto failed;
+      coap_remove_option(resp_pdu, COAP_OPTION_CONTENT_FORMAT);
     }
   }
   /* Need to stay locked as proxy_req is still used by the caller */
