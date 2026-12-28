@@ -881,12 +881,20 @@ coap_new_context(const coap_address_t *listen_addr) {
       }
     }
   }
-#endif /* COAP_EPOLL_SUPPORT */
+#else /* ! COAP_EPOLL_SUPPORT */
+#if !defined(RIOT_VERSION) && !defined(WITH_CONTIKI) && !defined(__ZEPHYR__) && !defined(_WIN32)
+  if (pipe(c->pipefd) == -1) {
+    coap_log_warn("coap_new_context: pipe: %s(%d)\n", coap_socket_strerror(), errno);
+    c->pipefd[0] = -1;
+    c->pipefd[1] = -1;
+  }
+#endif /* ! RIOT_VERSION && ! WITH_CONTIKI && ! __ZEPHYR__ && ! _WIN32 */
+#endif /* ! COAP_EPOLL_SUPPORT */
 
   if (coap_dtls_is_supported() || coap_tls_is_supported()) {
     c->dtls_context = coap_dtls_new_context(c);
     if (!c->dtls_context) {
-      coap_log_emerg("coap_init: no DTLS context available\n");
+      coap_log_emerg("coap_new_context: no DTLS context available\n");
       goto onerror;
     }
   }
@@ -1044,7 +1052,18 @@ coap_free_context_lkd(coap_context_t *context) {
     close(context->epfd);
     context->epfd = -1;
   }
-#endif /* COAP_EPOLL_SUPPORT */
+#else /* ! COAP_EPOLL_SUPPORT */
+#if !defined(RIOT_VERSION) && !defined(WITH_CONTIKI) && !defined(__ZEPHYR__) && !defined(_WIN32)
+  if (context->pipefd[0] != -1) {
+    close(context->pipefd[0]);
+    context->pipefd[0] = -1;
+  }
+  if (context->pipefd[1] != -1) {
+    close(context->pipefd[1]);
+    context->pipefd[1] = -1;
+  }
+#endif /* ! RIOT_VERSION && ! WITH_CONTIKI && ! __ZEPHYR__ && ! _WIN32 */
+#endif /* ! COAP_EPOLL_SUPPORT */
 #if COAP_SERVER_SUPPORT
 #if COAP_WITH_OBSERVE_PERSIST
   coap_persist_cleanup(context);

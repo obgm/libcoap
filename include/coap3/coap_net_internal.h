@@ -233,6 +233,10 @@ struct coap_context_t {
   coap_socket_t *sockets[64];      /**< Track different socket information
                                         in coap_io_process_with_fds_lkd() */
   unsigned int num_sockets;        /**< Number of sockets being tracked */
+#if !defined(__ZEPHYR__) && !defined(_WIN32)
+  int pipefd[2];                   /**< Pipe used to release wait on select().
+                                        [0] is reader, [1] is writer */
+#endif /* ! __ZEPHYR__ && ! _WIN32 */
 #endif /* ! RIOT_VERSION && ! WITH_CONTIKI */
 #endif /* ! COAP_EPOLL_SUPPORT */
 #if COAP_SERVER_SUPPORT

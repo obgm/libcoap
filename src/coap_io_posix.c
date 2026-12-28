@@ -217,6 +217,14 @@ coap_io_prepare_fds(coap_context_t *ctx,
   } else {
     FD_ZERO(exceptfds);
   }
+#if !defined(RIOT_VERSION) && !defined(WITH_CONTIKI) && !defined(__ZEPHYR__) && !defined(_WIN32)
+  if (ctx->pipefd[0] != -1) {
+    if (ctx->pipefd[0] + 1 > nfds) {
+      nfds = ctx->pipefd[0] + 1;
+      FD_SET(ctx->pipefd[0], readfds);
+    }
+  }
+#endif /* ! RIOT_VERSION && ! WITH_CONTIKI && ! __ZEPHYR__ && ! _WIN32 */
   for (i = 0; i < ctx->num_sockets; i++) {
     if (ctx->sockets[i]->fd + 1 > nfds)
       nfds = ctx->sockets[i]->fd + 1;
@@ -288,6 +296,14 @@ coap_io_process_with_fds_lkd(coap_context_t *ctx, uint32_t timeout_ms,
   } else {
     FD_ZERO(&COAP_EXCEPTFDS);
   }
+#if !defined(RIOT_VERSION) && !defined(WITH_CONTIKI) && !defined(__ZEPHYR__) && !defined(_WIN32)
+  if (ctx->pipefd[0] != -1) {
+    if (ctx->pipefd[0] + 1 > nfds) {
+      nfds = ctx->pipefd[0] + 1;
+      FD_SET(ctx->pipefd[0], &COAP_READFDS);
+    }
+  }
+#endif /* ! RIOT_VERSION && ! WITH_CONTIKI && ! __ZEPHYR__ && ! _WIN32 */
   for (i = 0; i < ctx->num_sockets; i++) {
     if (ctx->sockets[i]->fd + 1 > nfds)
       nfds = ctx->sockets[i]->fd + 1;
@@ -403,6 +419,18 @@ coap_io_process_with_fds_lkd(coap_context_t *ctx, uint32_t timeout_ms,
   }
 
   if (result > 0) {
+#if !defined(RIOT_VERSION) && !defined(WITH_CONTIKI) && !defined(__ZEPHYR__) && !defined(_WIN32)
+    if (FD_ISSET(ctx->pipefd[0], &COAP_READFDS)) {
+      char buf[4];
+
+      /* Drain any pipe input */
+      if (read(ctx->pipefd[0], buf, 4) == -1) {
+        coap_log_debug("coap_io_process_with_fds: pipe: read: %s(%d)\n", coap_socket_strerror(), errno);
+        close(ctx->pipefd[0]);
+        ctx->pipefd[0] = -1;
+      }
+    }
+#endif /* ! RIOT_VERSION && ! WITH_CONTIKI && ! __ZEPHYR__ && ! _WIN32 */
     for (i = 0; i < ctx->num_sockets; i++) {
       if ((ctx->sockets[i]->flags & COAP_SOCKET_WANT_READ) &&
           FD_ISSET(ctx->sockets[i]->fd, &COAP_READFDS))
