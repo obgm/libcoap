@@ -1028,6 +1028,18 @@ coap_proxy_forward_request_lkd(coap_session_t *session,
   coap_tick_t now;
   uint32_t new_maxage;
   uint8_t buf[4];
+  coap_block_b_t block;
+
+  /* Only the whole body can be observed, not a later block of it */
+  if (obs_opt &&
+      coap_decode_var_bytes(coap_opt_value(obs_opt),
+                            coap_opt_length(obs_opt)) == COAP_OBSERVE_ESTABLISH &&
+      (coap_get_block_b(session, request, COAP_OPTION_BLOCK2, &block) ||
+       coap_get_block_b(session, request, COAP_OPTION_Q_BLOCK2, &block)) &&
+      block.num != 0) {
+    response->code = COAP_RESPONSE_CODE(400);
+    return 0;
+  }
 
   coap_ticks(&now);
 

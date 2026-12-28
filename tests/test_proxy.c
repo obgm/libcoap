@@ -413,6 +413,53 @@ t_proxy_observe_end(void) {
   coap_free_context(proxy);
 }
 
+/* An observation cannot start at a later block, so is not sent upstream. */
+static void
+t_proxy_observe_later_block(void) {
+  static const struct {
+    uint8_t observe;
+    coap_option_num_t option;
+    uint8_t block;
+    int forwarded;
+  } test[] = {
+    { COAP_OBSERVE_ESTABLISH, COAP_OPTION_BLOCK2, 1 << 4, 0 },
+    { COAP_OBSERVE_ESTABLISH, COAP_OPTION_Q_BLOCK2, 1 << 4, 0 },
+    { COAP_OBSERVE_ESTABLISH, COAP_OPTION_BLOCK2, 2, 1 },
+    { COAP_OBSERVE_CANCEL, COAP_OPTION_BLOCK2, 1 << 4, 1 }
+  };
+  size_t i;
+
+  for (i = 0; i < sizeof(test) / sizeof(test[0]); i++) {
+    coap_proxy_server_list_t servers = { 0 };
+    coap_context_t *proxy = coap_new_context(NULL);
+    coap_session_t *downstream;
+    coap_pdu_t *request = t_proxy_request("coap://[::1]/obs");
+    coap_pdu_t *ack = NULL;
+
+    ReturnIf_CU_ASSERT_PTR_NOT_NULL(proxy);
+    downstream = coap_new_client_session(proxy, NULL,
+                                         coap_session_get_addr_remote(session),
+                                         COAP_PROTO_UDP);
+    if (downstream)
+      ack = coap_new_pdu(COAP_MESSAGE_ACK, 0, downstream);
+    CU_ASSERT(request && ack);
+    servers.type = COAP_PROXY_FWD_DYNAMIC;
+    if (request && ack) {
+      CU_ASSERT(coap_insert_option(request, COAP_OPTION_OBSERVE, 1, &test[i].observe));
+      CU_ASSERT(coap_insert_option(request, test[i].option, 1, &test[i].block));
+      CU_ASSERT_EQUAL(coap_proxy_forward_request(downstream, request, ack, NULL,
+                                                 NULL, &servers), test[i].forwarded);
+      CU_ASSERT_EQUAL(coap_pdu_get_code(ack),
+                      test[i].forwarded ? 0 : COAP_RESPONSE_CODE_BAD_REQUEST);
+      CU_ASSERT_EQUAL(proxy->proxy_list_count, (size_t)test[i].forwarded);
+    }
+    coap_delete_pdu(ack);
+    coap_delete_pdu(request);
+    coap_session_release(downstream);
+    coap_free_context(proxy);
+  }
+}
+
 /*
  * Removing a tracked client session must drop its proxy requests from
  * every proxy entry, not just from the first one that tracks it.
@@ -790,6 +837,7 @@ t_init_proxy_tests(void) {
 
   SESSION_TEST(suite, t_proxy_508_hop_limit);
 #if COAP_PROXY_SUPPORT
+  SESSION_TEST(suite, t_proxy_observe_later_block);
   SESSION_TEST(suite, t_proxy_remove);
   SESSION_TEST(suite, t_proxy_dynamic_upstream);
   SESSION_TEST(suite, t_proxy_upstream_blocks);
