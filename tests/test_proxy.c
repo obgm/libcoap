@@ -762,6 +762,93 @@ t_proxy_block_error(void) {
   check_proxy_block_error(COAP_RESPONSE_CODE(205), "short", COAP_RESPONSE_CODE(400));
 }
 
+static coap_response_t
+t_proxy_forward_response(coap_session_t *s,
+                         const coap_pdu_t *sent COAP_UNUSED,
+                         const coap_pdu_t *received,
+                         const coap_mid_t mid COAP_UNUSED) {
+  return coap_proxy_forward_response(s, received, NULL);
+}
+
+static void
+check_proxy_single_block(coap_proxy_response_handler_t handler) {
+  static const uint8_t body[16] = { 'v' };
+  static const uint8_t block = 1 << 4 | 1 << 3;
+  static const uint8_t observe = 1;
+  const char *host = "proxy.test";
+  coap_proxy_server_list_t servers = { 0 };
+  coap_context_t *proxy = coap_new_context(NULL);
+  coap_resource_t *resource;
+  coap_session_t *downstream;
+  coap_pdu_t *request;
+  coap_pdu_t *ack = NULL;
+  coap_pdu_t *response = NULL;
+  const coap_pdu_t *sent;
+  coap_queue_t *node;
+  coap_block_b_t passed;
+  const uint8_t *data;
+  size_t length;
+
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(proxy);
+  if (handler)
+    coap_register_proxy_response_handler(proxy, handler);
+  else
+    coap_register_response_handler(proxy, t_proxy_forward_response);
+  resource = coap_resource_proxy_uri_init(NULL, 1, &host);
+  coap_add_resource(proxy, resource);
+  downstream = coap_new_client_session(proxy, NULL,
+                                       coap_session_get_addr_remote(session),
+                                       COAP_PROTO_UDP);
+  request = t_proxy_request("coap://[::1]/blocks");
+  if (downstream)
+    ack = coap_new_pdu(COAP_MESSAGE_ACK, 0, downstream);
+  CU_ASSERT(resource && request && ack);
+  servers.type = COAP_PROXY_FWD_DYNAMIC;
+  if (resource && request && ack) {
+    coap_pdu_set_type(request, COAP_MESSAGE_CON);
+    CU_ASSERT(coap_proxy_forward_request(downstream, request, ack, resource,
+                                         NULL, &servers));
+  }
+  sent = proxy->sendqueue ? proxy->sendqueue->pdu : NULL;
+  CU_ASSERT_PTR_NOT_NULL(sent);
+  if (sent)
+    response = coap_pdu_init(COAP_MESSAGE_ACK, COAP_RESPONSE_CODE_CONTENT, sent->mid, 64);
+  CU_ASSERT_PTR_NOT_NULL(response);
+  if (response) {
+    coap_add_token(response, sent->actual_token.length, sent->actual_token.s);
+    coap_add_option(response, COAP_OPTION_OBSERVE, 1, &observe);
+    coap_add_option(response, COAP_OPTION_BLOCK2, 1, &block);
+    coap_add_data(response, sizeof(body), body);
+    coap_lock_lock(CU_FAIL_FATAL("cannot lock libcoap"));
+    coap_dispatch(proxy, proxy->proxy_list->ongoing, response);
+    coap_lock_unlock();
+    CU_ASSERT_PTR_NULL(proxy->proxy_list->rsp_cache);
+  }
+  /* The forwarded CON is in the retransmission queue until acknowledged. */
+  node = proxy->sendqueue;
+  while (node && node->session != downstream)
+    node = node->next;
+  CU_ASSERT_PTR_NOT_NULL(node);
+  if (node) {
+    CU_ASSERT(coap_get_block_b(downstream, node->pdu, COAP_OPTION_BLOCK2, &passed));
+    CU_ASSERT(passed.num == 1 && passed.m == 1);
+    CU_ASSERT(coap_get_data(node->pdu, &length, &data) && length == sizeof(body) &&
+              memcmp(data, body, sizeof(body)) == 0);
+  }
+  coap_delete_pdu(response);
+  coap_delete_pdu(ack);
+  coap_delete_pdu(request);
+  coap_session_release(downstream);
+  coap_free_context(proxy);
+}
+
+/* A random access response is passed on as is, and is not cached. */
+static void
+t_proxy_single_block(void) {
+  check_proxy_single_block(t_proxy_pass_response);
+  check_proxy_single_block(NULL);
+}
+
 /*
  * The forward proxy must hand the upstream transfer its own copy of the
  * request body, not the caller's buffer, because that buffer (the reassembled
@@ -980,6 +1067,7 @@ t_init_proxy_tests(void) {
   SESSION_TEST(suite, t_proxy_dynamic_upstream);
   SESSION_TEST(suite, t_proxy_upstream_blocks);
   SESSION_TEST(suite, t_proxy_block_error);
+  SESSION_TEST(suite, t_proxy_single_block);
   SESSION_TEST(suite, t_proxy_body_copy);
   SESSION_TEST(suite, t_proxy_forward_etag);
   SESSION_TEST(suite, t_proxy_timeout_wrap);

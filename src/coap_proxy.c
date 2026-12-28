@@ -913,15 +913,20 @@ coap_proxy_call_response_handler(coap_session_t *session, const coap_pdu_t *sent
     resp_pdu->type = COAP_MESSAGE_CON;
   }
 
-  /* The text of an error is not part of the body that a block was asked for */
-  if (coap_get_data_large(rcvd, &size, &data, &offset, &total) &&
-      (COAP_RESPONSE_CLASS(rcvd->code) == 2 || !coap_add_data(resp_pdu, size, data))) {
+  coap_get_data_large(rcvd, &size, &data, &offset, &total);
+  if (size != total) {
+    /* Random access response, so pass on just this block */
+    if (!coap_add_data(resp_pdu, size, data)) {
+      coap_log_debug("coap_proxy_call_response_handler: add block error\n");
+      goto failed;
+    }
+  } else if (size &&
+             /* Error text is not part of the body that a block was asked for */
+             (COAP_RESPONSE_CLASS(rcvd->code) == 2 ||
+              !coap_add_data(resp_pdu, size, data))) {
     uint16_t media_type = 0;
     coap_opt_t *option;
     coap_bin_const_t *body;
-
-    /* COAP_BLOCK_SINGLE_BODY is set, so single body should be given */
-    assert(size == total);
 
     body = coap_new_bin_const(data, size);
     if (!body) {
@@ -1432,8 +1437,22 @@ coap_proxy_forward_response_lkd(coap_session_t *session,
                  COAP_RESPONSE_CLASS(rcv_code), rcv_code & 0x1F);
 
   if (coap_get_data_large(received, &size, &data, &offset, &total)) {
-    /* COAP_BLOCK_SINGLE_BODY is set, so single body should be given */
-    assert(size == total);
+    if (size != total) {
+      /* Random access response, so pass on just this block */
+      pdu = coap_pdu_duplicate_lkd(received, incoming, req_token.length,
+                                   req_token.s, NULL, COAP_BOOL_FALSE);
+      if (!pdu) {
+        coap_log_debug("Failed to create ongoing proxy response PDU\n");
+        goto remove_match;
+      }
+      pdu->type = req_pdu->type;
+      pdu->max_size = coap_session_max_pdu_size_lkd(incoming);
+      if (!coap_add_data(pdu, size, data)) {
+        coap_delete_pdu_lkd(pdu);
+        goto remove_match;
+      }
+      goto send_pdu;
+    }
     body_data = coap_new_binary(total);
     if (!body_data) {
       coap_log_debug("body build memory error\n");
@@ -1497,6 +1516,7 @@ coap_proxy_forward_response_lkd(coap_session_t *session,
     coap_delete_string(l_query);
   }
 
+send_pdu:
   if (cache_key)
     *cache_key = proxy_req->cache_key;
 
@@ -1537,7 +1557,8 @@ coap_proxy_process_incoming(coap_session_t *session,
   coap_bin_const_t token;
   int can_cache = 0;
 
-  if (COAP_RESPONSE_CLASS(rcvd->code) == 2) {
+  /* A random access response is only a part of the body */
+  if (COAP_RESPONSE_CLASS(rcvd->code) == 2 && rcvd->body_offset == 0) {
     switch ((int)rcvd->code) {
     case COAP_RESPONSE_CODE(201):
     case COAP_RESPONSE_CODE(202):
