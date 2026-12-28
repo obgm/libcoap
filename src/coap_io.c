@@ -107,6 +107,17 @@ coap_update_io_timer(coap_context_t *context, coap_tick_t delay) {
   if (context->next_timeout == 0 || coap_ticks_gt(context->next_timeout, now + delay)) {
     context->next_timeout = now + delay;
   }
+#if !defined(RIOT_VERSION) && !defined(WITH_CONTIKI) && !defined(__ZEPHYR__) && !defined(_WIN32)
+  if (context->pipefd[1] != -1) {
+    char buf = '\000';
+
+    if (write(context->pipefd[1], &buf, 1) == -1) {
+      coap_log_debug("coap_update_io_timer: pipe: %s(%d)\n", coap_socket_strerror(), errno);
+      close(context->pipefd[1]);
+      context->pipefd[1] = -1;
+    }
+  }
+#endif /* ! RIOT_VERSION && ! WITH_CONTIKI && ! __ZEPHYR__ && ! _WIN32 */
 #endif /* ! COAP_EPOLL_SUPPORT */
 }
 #endif /* ! WITH_CONTIKI */
