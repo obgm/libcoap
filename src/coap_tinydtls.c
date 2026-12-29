@@ -599,9 +599,10 @@ get_psk_info(struct dtls_context_t *dtls_context,
         psk_key = coap_get_session_server_psk_key(coap_session);
       }
 
-      if (psk_key == NULL) {
-        coap_log_warn("no PSK key given\n");
-        return 0;
+      if (psk_key == NULL || psk_key->length == 0) {
+        coap_log_warn("No PSK Key matching given Identity specified\n");
+        fatal_error = DTLS_ALERT_HANDSHAKE_FAILURE;
+        goto error;
       }
       if (setup_sdata->validate_id_call_back)
         coap_session_refresh_psk_key(coap_session, psk_key);
