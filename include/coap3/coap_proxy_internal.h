@@ -47,6 +47,7 @@ typedef struct coap_proxy_req_t {
   coap_session_t *incoming;     /**< Incoming session from client */
   coap_bin_const_t *token_used; /**< Token used in forwarded request */
   coap_cache_key_t *cache_key;  /**< Cache-Key passed into coap_proxy_forward_request() */
+  coap_cache_key_t *req_key;    /**< Cache-Key of the request PDU, derived while its body is valid */
   coap_proxy_cache_t *proxy_cache; /**< Cache that this proxy request is using */
   coap_mid_t mid;               /**< Last mid sent back to client */
   unsigned doing_observe;       /**< Set if doing upstream observe */

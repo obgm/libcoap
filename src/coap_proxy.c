@@ -89,6 +89,7 @@ coap_proxy_del_req(coap_proxy_entry_t *proxy_entry, coap_proxy_req_t *proxy_req)
   coap_delete_pdu_lkd(proxy_req->pdu);
   coap_delete_bin_const(proxy_req->token_used);
   coap_delete_cache_key(proxy_req->cache_key);
+  coap_delete_cache_key(proxy_req->req_key);
   if (proxy_req->proxy_cache) {
     if (coap_get_log_level() >= COAP_LOG_DEBUG) {
       coap_string_t *url;
@@ -1171,6 +1172,19 @@ coap_proxy_forward_request_lkd(coap_session_t *session,
   }
   coap_pdu_release_lkd(proxy_req->pdu);
   proxy_req->pdu = coap_const_pdu_reference_lkd(request);
+  /*
+   * Derive the request Cache-Key now.  A body reassembled from Block1 is
+   * released when the request handler returns, so it cannot be read again
+   * from the referenced PDU when the response comes back.
+   */
+  coap_delete_cache_key(proxy_req->req_key);
+  proxy_req->req_key = coap_cache_derive_key_w_ignore(session, request,
+                                                      COAP_CACHE_NOT_SESSION_BASED,
+                                                      coap_proxy_ignore_options,
+                                                      sizeof(coap_proxy_ignore_options)/sizeof(coap_proxy_ignore_options[0]));
+  if (proxy_req->req_key == NULL) {
+    goto failed;
+  }
 
   /* Need to create the ongoing request pdu entry */
   proxy_type = coap_proxy_map_type(server_list->type);
@@ -1577,7 +1591,6 @@ coap_proxy_process_incoming(coap_session_t *session,
 
   /* See if we are doing proxy caching */
   if (can_cache && obs_opt) {
-    coap_cache_key_t *cache_key_l;
     coap_tick_t now;
     uint64_t expire;
 
@@ -1591,17 +1604,13 @@ coap_proxy_process_incoming(coap_session_t *session,
         goto cache_fail;
       }
       memset(proxy_cache, 0, sizeof(coap_proxy_cache_t));
-      cache_key_l = coap_cache_derive_key_w_ignore(session, proxy_req->pdu,
-                                                   COAP_CACHE_NOT_SESSION_BASED,
-                                                   coap_proxy_ignore_options,
-                                                   sizeof(coap_proxy_ignore_options)/sizeof(coap_proxy_ignore_options[0]));
-      if (!cache_key_l) {
+      /* Use the key derived when the request was forwarded */
+      if (!proxy_req->req_key) {
         coap_free_type(COAP_STRING, proxy_cache);
         goto cache_fail;
       }
-      memcpy(&proxy_cache->cache_req, cache_key_l,
+      memcpy(&proxy_cache->cache_req, proxy_req->req_key,
              sizeof(proxy_cache->cache_req));
-      coap_delete_cache_key(cache_key_l);
 
       proxy_cache->req_pdu = coap_pdu_reference_lkd(proxy_req->pdu);
       proxy_req->proxy_cache = proxy_cache;
