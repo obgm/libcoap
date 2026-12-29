@@ -607,6 +607,15 @@ COAP_API coap_endpoint_t *coap_new_endpoint(coap_context_t *context,
                                             coap_proto_t proto);
 
 /**
+ * Get the endpoint context
+ *
+ * @param endpoint The CoAP endpoint.
+ *
+ * @return The endpoint's context
+ */
+coap_context_t *coap_endpoint_get_context(const coap_endpoint_t *endpoint);
+
+/**
  * Set the endpoint's default MTU. This is the maximum message size that can be
  * sent, excluding IP and UDP overhead.
  *

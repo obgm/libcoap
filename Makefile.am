@@ -156,6 +156,7 @@ EXTRA_DIST = \
   tests/test_common.h \
   tests/test_error_response.h \
   tests/test_encode.h \
+  tests/test_no_socket.h \
   tests/test_options.h \
   tests/test_oscore.h \
   tests/test_pdu.h \

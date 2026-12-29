@@ -59,9 +59,21 @@ strndup(const char *s1, size_t n) {
 /* Need to refresh time once per sec */
 #define COAP_RESOURCE_CHECK_TIME 1
 
-#include <coap3/coap.h>
 #include <coap3/coap_defines.h>
+#include <coap3/coap.h>
 #include <assert.h>
+
+/*
+ * The %no_sockets example uses a thread, which wakes the main thread on
+ * receipt of data.
+ */
+#if COAP_AF_NO_SOCKET_SUPPORT && COAP_THREAD_SAFE && !defined(_WIN32)
+#define NO_SOCKET_SUPPORTED 1
+#include <poll.h>
+#include <pthread.h>
+#else /* ! COAP_AF_NO_SOCKET_SUPPORT || ! COAP_THREAD_SAFE || _WIN32 */
+#define NO_SOCKET_SUPPORTED 0
+#endif /* ! COAP_AF_NO_SOCKET_SUPPORT || ! COAP_THREAD_SAFE || _WIN32 */
 
 #if COAP_DEBUG_AIDS
 static coap_context_t *global_context;
@@ -242,6 +254,342 @@ handle_sigusr2(int signum COAP_UNUSED) {
 #endif /* NUM_SERVER_THREADS */
 }
 #endif /* ! _WIN32 */
+
+#if NO_SOCKET_SUPPORTED
+/*
+ * An example of an application that carries the bytes itself (see
+ * coap_no_socket(3)), used if the host listens on %no_sockets, for a new
+ * incoming session.
+ *
+ * The link is a socket that libcoap knows nothing of, set to listen on IP 127.0.0.1
+ * and the default port of the scheme. A (non-libcoap) thread waits
+ * on it and passes what it receives to libcoap, which wakes the main thread in
+ * coap_io_process().
+ */
+typedef struct coap_ns_svr_pseudo_t {
+  struct coap_ns_svr_pseudo_t *next;
+  coap_context_t *ctx;
+  struct sockaddr_in remote; /* Not set if listening */
+  int sock_type;             /* SOCK_DGRAM or SOCK_STREAM */
+  uint16_t port;
+  int fd;                    /* the listening one for a datagram client */
+  volatile int want_write;
+  volatile int closing;      /* to be closed and freed by the thread */
+} coap_ns_svr_pseudo_t;
+
+static coap_ns_svr_pseudo_t *ns_svr_pseudo = NULL;
+static pthread_t pseudo_svr_thread_id = 0;
+static pthread_mutex_t pseudo_lock = PTHREAD_MUTEX_INITIALIZER;
+static volatile int pseudo_thread_close = 0;
+
+#define MAX_MONITOR 10
+
+static void *
+coap_no_socket_read_thread(void *arg) {
+  coap_ns_svr_pseudo_t *pseudo = arg;
+  coap_addr_tuple_t addr_info;
+  uint8_t data[65535];
+
+  coap_address_set_no_socket(&addr_info.local, pseudo);
+  coap_address_set_no_socket(&addr_info.remote, NULL);
+  coap_log_debug("coap_no_socket_read_thread: Start\n");
+  while (1) {
+    struct pollfd pfd[MAX_MONITOR];
+    int no_pfd = 0;
+    coap_ns_svr_pseudo_t *pseudo_list[MAX_MONITOR];
+    int i;
+    ssize_t len;
+    struct sockaddr_in remote;
+    socklen_t remote_len = sizeof(remote);
+    coap_ns_svr_pseudo_t *tmp;
+    coap_ns_svr_pseudo_t **prev;
+
+    if (COAP_THREAD_SAFE_LOAD(pseudo_thread_close))
+      break;
+
+    pthread_mutex_lock(&pseudo_lock);
+    /* Only done here, so that what is in pseudo_list stays valid */
+    prev = &ns_svr_pseudo;
+    while ((tmp = *prev) != NULL) {
+      if (COAP_THREAD_SAFE_LOAD(tmp->closing)) {
+        *prev = tmp->next;
+        close(tmp->fd);
+        coap_free_type(COAP_STRING, tmp);
+      } else {
+        prev = &tmp->next;
+      }
+    }
+    /* Always want the listen / read fd (it may be at end of ns_svr_pseudo list) */
+    pfd[no_pfd].fd = pseudo->fd;
+    pfd[no_pfd].events = COAP_THREAD_SAFE_LOAD(pseudo->want_write) ? POLLIN | POLLOUT : POLLIN;
+    pseudo_list[no_pfd] = pseudo;
+    no_pfd++;
+    tmp = ns_svr_pseudo;
+    while (tmp) {
+      /* What datagram clients send is read from the listening entry */
+      if (tmp->fd != -1 && no_pfd < MAX_MONITOR && tmp != pseudo &&
+          (tmp->sock_type == SOCK_STREAM ||
+           COAP_THREAD_SAFE_LOAD(tmp->want_write))) {
+        pfd[no_pfd].fd = tmp->fd;
+        pfd[no_pfd].events = COAP_THREAD_SAFE_LOAD(tmp->want_write) ? POLLIN | POLLOUT : POLLIN;
+        pseudo_list[no_pfd] = tmp;
+        no_pfd++;
+      }
+      tmp = tmp->next;
+    }
+    pthread_mutex_unlock(&pseudo_lock);
+    /* The timeout is to notice a change of closing or want_write */
+    if (poll(pfd, no_pfd, 100) <= 0)
+      continue;
+
+    for (i = 0; i < no_pfd; i++) {
+      if (pfd[i].revents & POLLOUT) {
+        COAP_THREAD_SAFE_STORE(pseudo_list[i]->want_write, 0);
+        if (pseudo_list[i] == pseudo)
+          coap_address_set_no_socket(&addr_info.remote, NULL);
+        else
+          coap_address_set_no_socket(&addr_info.remote, pseudo_list[i]);
+        coap_no_socket_writable(pseudo->ctx, &addr_info);
+      }
+      if (!(pfd[i].revents & ~POLLOUT) ||
+          COAP_THREAD_SAFE_LOAD(pseudo_list[i]->closing))
+        continue;
+
+      if (pseudo_list[i]->sock_type == SOCK_DGRAM) {
+        len = recvfrom(pseudo_list[i]->fd, data, sizeof(data), MSG_DONTWAIT,
+                       (struct sockaddr *)&remote, &remote_len);
+        if (len > 0) {
+          pthread_mutex_lock(&pseudo_lock);
+          tmp = ns_svr_pseudo;
+          while (tmp) {
+            if (memcmp(&remote, &tmp->remote, remote_len) == 0)
+              break;
+            tmp = tmp->next;
+          }
+          pthread_mutex_unlock(&pseudo_lock);
+
+          if (!tmp) {
+            tmp = coap_malloc_type(COAP_STRING, sizeof(coap_ns_svr_pseudo_t));
+            if (tmp) {
+              memset(tmp, 0, sizeof(coap_ns_svr_pseudo_t));
+              tmp->fd = pseudo->fd;
+              memcpy(&tmp->remote, &remote, remote_len);
+              pthread_mutex_lock(&pseudo_lock);
+              tmp->next = ns_svr_pseudo;
+              ns_svr_pseudo = tmp;
+              pthread_mutex_unlock(&pseudo_lock);
+            }
+          }
+          if (!tmp)
+            continue;
+          coap_address_set_no_socket(&addr_info.remote, tmp);
+          coap_no_socket_received(pseudo->ctx, &addr_info, data, (size_t)len);
+        } else if (len < 0 && (errno != EINTR && errno != EAGAIN)) {
+          /* Failed, or closed by the peer. If closed here, this does nothing */
+          coap_address_set_no_socket(&addr_info.remote, NULL);
+          coap_log_debug("coap_no_socket_read_thread: %s\n", coap_socket_strerror());
+          coap_no_socket_closed(pseudo->ctx, &addr_info);
+          break;
+        }
+      } else if (pseudo_list[i]->sock_type == SOCK_STREAM) {
+        if (pseudo == pseudo_list[i]) {
+          /* Need to do an accept() */
+          if (no_pfd < MAX_MONITOR) {
+            int fd = accept(pseudo->fd, (struct sockaddr *)&remote, &remote_len);
+
+            if (fd != -1) {
+              tmp = coap_malloc_type(COAP_STRING, sizeof(coap_ns_svr_pseudo_t));
+              if (tmp) {
+                memcpy(tmp, pseudo, sizeof(coap_ns_svr_pseudo_t));
+                tmp->fd = fd;
+                memcpy(&tmp->remote, &remote, remote_len);
+                pthread_mutex_lock(&pseudo_lock);
+                tmp->next = ns_svr_pseudo;
+                ns_svr_pseudo = tmp;
+                pthread_mutex_unlock(&pseudo_lock);
+              } else {
+                close(fd);
+              }
+            }
+          }
+        } else {
+          /* Need to do a read */
+          len = recv(pseudo_list[i]->fd, data, sizeof(data), MSG_DONTWAIT);
+          coap_address_set_no_socket(&addr_info.remote, pseudo_list[i]);
+          if (len > 0) {
+            coap_no_socket_received(pseudo->ctx, &addr_info, data, (size_t)len);
+          } else if (len == 0) {
+            /* Closed by the peer */
+            coap_log_debug("coap_no_socket_read_thread: Remote close\n");
+            coap_no_socket_closed(pseudo->ctx, &addr_info);
+            /* The close handler is not called if nothing was ever received */
+            COAP_THREAD_SAFE_STORE(pseudo_list[i]->closing, 1);
+          } else if (len < 0 && (errno != EINTR && errno != EAGAIN)) {
+            /* Failed, by the peer. */
+            coap_log_debug("coap_no_socket_read_thread: %s\n", coap_socket_strerror());
+            coap_no_socket_closed(pseudo->ctx, &addr_info);
+            COAP_THREAD_SAFE_STORE(pseudo_list[i]->closing, 1);
+            break;
+          }
+        }
+      }
+    }
+  }
+  coap_log_debug("coap_no_socket_read_thread: Exit\n");
+  return NULL;
+}
+
+/* The link is not opened for listening until libcoap calls coap_no_socket_listen() */
+static coap_ns_link_t
+coap_no_socket_create(coap_uri_scheme_t scheme, coap_resolve_type_t type) {
+  coap_ns_svr_pseudo_t *pseudo;
+
+  if (type != COAP_RESOLVE_TYPE_LOCAL)
+    return NULL;
+
+  pseudo = coap_malloc_type(COAP_STRING, sizeof(coap_ns_svr_pseudo_t));
+  if (!pseudo)
+    return NULL;
+  memset(pseudo, 0, sizeof(coap_ns_svr_pseudo_t));
+  pseudo->fd = -1;
+
+  switch (scheme) {
+  case COAP_URI_SCHEME_COAP:
+    pseudo->sock_type = SOCK_DGRAM;
+    pseudo->port = COAP_DEFAULT_PORT;
+    break;
+  case COAP_URI_SCHEME_COAPS:
+    pseudo->sock_type = SOCK_DGRAM;
+    pseudo->port = COAPS_DEFAULT_PORT;
+    break;
+  case COAP_URI_SCHEME_COAP_TCP:
+    pseudo->sock_type = SOCK_STREAM;
+    pseudo->port = COAP_DEFAULT_PORT;
+    break;
+  case COAP_URI_SCHEME_COAPS_TCP:
+    pseudo->sock_type = SOCK_STREAM;
+    pseudo->port = COAPS_DEFAULT_PORT;
+    break;
+  case COAP_URI_SCHEME_HTTP:
+  case COAP_URI_SCHEME_COAP_WS:
+    pseudo->sock_type = SOCK_STREAM;
+    pseudo->port = 80;
+    break;
+  case COAP_URI_SCHEME_HTTPS:
+  case COAP_URI_SCHEME_COAPS_WS:
+    pseudo->sock_type = SOCK_STREAM;
+    pseudo->port = 443;
+    break;
+  case COAP_URI_SCHEME_LAST:
+  default:
+    coap_free_type(COAP_STRING, pseudo);
+    return NULL;
+  }
+  pthread_mutex_lock(&pseudo_lock);
+  pseudo->next = ns_svr_pseudo;
+  ns_svr_pseudo = pseudo;
+  pthread_mutex_unlock(&pseudo_lock);
+  return pseudo;
+}
+
+static int
+coap_no_socket_listen(coap_endpoint_t *endpoint, coap_ns_link_t ns_link) {
+  coap_ns_svr_pseudo_t *pseudo = ns_link;
+  struct sockaddr_in addr;
+  int on = 1;
+
+  pseudo->fd = socket(AF_INET, pseudo->sock_type, 0);
+  if (pseudo->fd == -1)
+    return -1;
+
+  memset(&addr, 0, sizeof(addr));
+  addr.sin_family = AF_INET;
+  addr.sin_port = htons(pseudo->port);
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  pseudo->ctx = coap_endpoint_get_context(endpoint);
+
+  if (setsockopt(pseudo->fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on)) == COAP_SOCKET_ERROR)
+    coap_log_warn("coap_no_socket_listen: setsockopt SO_REUSEADDR: %s\n",
+                  coap_socket_strerror());
+
+  if (bind(pseudo->fd, (struct sockaddr *)&addr, sizeof(addr)) == -1) {
+    coap_log_warn("coap_no_socket_listen: bind: %s(%d)\n", coap_socket_strerror(), errno);
+    goto fail;
+  }
+
+#if !COAP_DISABLE_TCP
+  if (pseudo->sock_type == SOCK_STREAM) {
+    if (listen(pseudo->fd, 10) == -1) {
+      coap_log_warn("coap_no_socket_listen: listen %s(%d)\n", coap_socket_strerror(), errno);
+      goto fail;
+    }
+  }
+#endif /* !COAP_DISABLE_TCP */
+  if (!pseudo_svr_thread_id) {
+    if (pthread_create(&pseudo_svr_thread_id, NULL, coap_no_socket_read_thread, pseudo) != 0) {
+      coap_log_warn("coap_no_socket_listen: pthread_create %s(%d)\n", coap_socket_strerror(), errno);
+      goto fail;
+    }
+  }
+  return 1;
+
+fail:
+  close(pseudo->fd);
+  pseudo->fd = -1;
+  return 0;
+}
+
+static ssize_t
+coap_no_socket_write(coap_session_t *session COAP_UNUSED,
+                     coap_ns_link_t ns_link, const uint8_t *data,
+                     size_t datalen) {
+  coap_ns_svr_pseudo_t *pseudo = ns_link;
+  ssize_t ret = sendto(pseudo->fd, data, datalen, MSG_DONTWAIT,
+                       (struct sockaddr *)&pseudo->remote,
+                       sizeof(pseudo->remote));
+
+  if (ret == -1 && (errno == EAGAIN || errno == EINTR))
+    ret = 0;
+  if (ret >= 0 && (size_t)ret < datalen) {
+    /* The thread calls coap_no_socket_writable() when there is room */
+    COAP_THREAD_SAFE_STORE(pseudo->want_write, 1);
+  }
+  return ret;
+}
+
+/*
+ * Only called for the link of a stream session, as datagram sessions share the
+ * listening one. Called with the libcoap lock held, perhaps by the thread
+ * itself, so the thread is left to close and free the link.
+ */
+static void
+coap_no_socket_close(coap_session_t *session COAP_UNUSED,
+                     coap_ns_link_t ns_link) {
+  coap_ns_svr_pseudo_t *pseudo = ns_link;
+
+  shutdown(pseudo->fd, SHUT_RDWR);
+  COAP_THREAD_SAFE_STORE(pseudo->closing, 1);
+}
+
+/* To be called before the context, which the thread uses, is freed */
+static void
+coap_no_socket_stop(void) {
+  if (!pseudo_svr_thread_id)
+    return;
+
+  COAP_THREAD_SAFE_STORE(pseudo_thread_close, 1);
+  pthread_join(pseudo_svr_thread_id, NULL);
+}
+
+static const coap_no_socket_ops_t server_no_socket_ops = {
+  coap_no_socket_create,
+  NULL,
+  coap_no_socket_listen,
+  coap_no_socket_write,
+  coap_no_socket_close,
+  NULL
+};
+#endif /* NO_SOCKET_SUPPORTED */
 
 /*
  * This will return a correctly formed transient_value_t *, or NULL.
@@ -1868,6 +2216,9 @@ usage(const char *program, const char *version) {
           "\t       \t\t\tLLC:         llc[70:d8:23:16:52:b5]:ac\n"
           "\t       \t\t\t                 ^ interface MAC    ^ SAP\n"
 #endif /* COAP_AF_LLC_SUPPORT */
+#if NO_SOCKET_SUPPORTED
+          "\t       \t\t\tNo Sockets:  %%no_sockets\n"
+#endif /* NO_SOCKET_SUPPORTED */
          );
   fprintf(stderr,
           "\t-B resource[:check]\n"
@@ -3169,6 +3520,10 @@ main(int argc, char **argv) {
     hint = (const char *)valid_psk_snis.psk_sni_list[0].new_hint->s;
   }
 
+#if NO_SOCKET_SUPPORTED
+  coap_set_no_socket_ops(&server_no_socket_ops);
+#endif /* NO_SOCKET_SUPPORTED */
+
   ctx = get_context(addr_str, port_str);
 #if COAP_DEBUG_AIDS
   global_context = ctx;
@@ -3390,6 +3745,10 @@ finish:
     fclose(oscore_seq_num_fp);
     oscore_seq_num_fp = NULL;
   }
+
+#if NO_SOCKET_SUPPORTED
+  coap_no_socket_stop();
+#endif /* NO_SOCKET_SUPPORTED */
 
   /* Clean up library usage */
   coap_free_context(ctx);

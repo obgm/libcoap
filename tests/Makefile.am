@@ -20,6 +20,7 @@ testdriver_SOURCES = \
  testdriver.c \
  test_block.c \
  test_error_response.c \
+ test_no_socket.c \
  test_encode.c \
  test_options.c \
  test_pdu.c \

@@ -385,7 +385,8 @@ int
 coap_uri_into_optlist_abbrev(const coap_uri_t *uri, const coap_address_t *dst,
                              coap_optlist_t **optlist_chain, int create_port_host_opt,
                              coap_upa_abbrev_t *mapping, uint32_t count) {
-  if (create_port_host_opt && !coap_host_is_unix_domain(&uri->host)) {
+  if (create_port_host_opt && !coap_host_is_unix_domain(&uri->host) &&
+      !coap_host_is_no_socket(&uri->host)) {
     int add_option = 0;
 
     if (dst && uri->host.length) {
@@ -527,6 +528,19 @@ coap_host_is_llc(const coap_str_const_t *host) {
   (void)host;
   return 0;
 #endif /* COAP_AF_LLC_SUPPORT */
+}
+
+int
+coap_host_is_no_socket(const coap_str_const_t *host) {
+#if COAP_AF_NO_SOCKET_SUPPORT
+  static const char no_sockets[] = "%no_sockets";
+
+  return host && host->s && host->length == sizeof(no_sockets) - 1 &&
+         memcmp(host->s, no_sockets, sizeof(no_sockets) - 1) == 0;
+#else /* ! COAP_AF_NO_SOCKET_SUPPORT */
+  (void)host;
+  return 0;
+#endif /* ! COAP_AF_NO_SOCKET_SUPPORT */
 }
 
 /**
