@@ -341,8 +341,7 @@ coap_crypto_hash_compute(coap_crypto_md_type_t md_type,
 }
 #endif /* COAP_WS_SUPPORT */
 
-#if !COAP_USE_PSA_CRYPTO
-#ifndef MBEDTLS_2_X_COMPAT
+#if !COAP_USE_PSA_CRYPTO && !defined(MBEDTLS_2_X_COMPAT) && (COAP_WITH_LIBMBEDTLS || COAP_OSCORE_GROUP_SUPPORT)
 /*
  * mbedtls_ callback functions expect 0 on success, -ve on failure.
  */
@@ -350,8 +349,7 @@ static int
 coap_rng(void *ctx COAP_UNUSED, unsigned char *buf, size_t len) {
   return coap_prng_lkd(buf, len) ? 0 : MBEDTLS_ERR_CTR_DRBG_ENTROPY_SOURCE_FAILED;
 }
-#endif /* MBEDTLS_2_X_COMPAT */
-#endif /* COAP_USE_PSA_CRYPTO */
+#endif /* !COAP_USE_PSA_CRYPTO && !MBEDTLS_2_X_COMPAT && (COAP_WITH_LIBMBEDTLS || COAP_OSCORE_GROUP_SUPPORT) */
 
 #endif /* COAP_WITH_LIBMBEDTLS || COAP_WITH_LIBMBEDTLS_OSCORE */
 

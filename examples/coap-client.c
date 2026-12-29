@@ -60,7 +60,9 @@ strndup(const char *s1, size_t n) {
 
 int flags = 0;
 
+#if COAP_DEBUG_AIDS
 static coap_session_t *global_session;
+#endif
 static unsigned char _token_data[24]; /* With support for RFC8974 */
 static coap_binary_t the_token = { 0, _token_data };
 static coap_upa_abbrev_t abbrev_mappings[] = {
@@ -98,8 +100,10 @@ static size_t repeat_count = 1;
 /* reading is done when this flag is set */
 static int ready = 0;
 
+#if COAP_DEBUG_AIDS
 /* processing a block response when this flag is set */
 static int doing_getting_block = 0;
+#endif
 static int single_block_requested = 0;
 static uint32_t block_mode = COAP_BLOCK_USE_LIBCOAP;
 
@@ -536,9 +540,13 @@ response_handler(coap_session_t *session COAP_UNUSED,
                                                   COAP_OPTION_OBSERVE, &opt_iter) == NULL : 1;
       }
       if (COAP_OPT_BLOCK_MORE(block_opt)) {
+#if COAP_DEBUG_AIDS
         doing_getting_block = 1;
+#endif
       } else {
+#if COAP_DEBUG_AIDS
         doing_getting_block = 0;
+#endif
         if (!is_mcast)
           track_flush_token(&token, 0);
       }
@@ -2363,7 +2371,9 @@ main(int argc, char **argv) {
     coap_log_err("cannot create client session\n");
     goto failed;
   }
+#if COAP_DEBUG_AIDS
   global_session = session;
+#endif
   /*
    * Prime the base token value, which coap_session_new_token() will increment
    * every time it is called to get an unique token.

@@ -1352,8 +1352,10 @@ coap_session_cid_update_addr(coap_session_t *session) {
   coap_log_info("***%s: CID: New Client Session\n", coap_session_str(session));
 }
 
+#if COAP_DEBUG_AIDS
 /* Aids debugging when session is created */
 static coap_session_t *debug_session;
+#endif
 
 coap_session_t *
 coap_endpoint_get_session(coap_endpoint_t *endpoint,
@@ -1547,8 +1549,10 @@ coap_endpoint_get_session(coap_endpoint_t *endpoint,
                               &addr_hash, &packet->addr_info.local,
                               &packet->addr_info.remote,
                               packet->ifindex, endpoint->context, endpoint);
+#if COAP_DEBUG_AIDS
   /* Aids debugging endpoint created session */
   debug_session = session;
+#endif
   if (session) {
     session->last_rx_tx = now;
     memcpy(session->sock.lfunc, endpoint->sock.lfunc,
