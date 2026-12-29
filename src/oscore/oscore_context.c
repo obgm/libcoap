@@ -629,7 +629,7 @@ oscore_build_key(oscore_ctx_t *osc_ctx,
                  size_t out_len) {
   uint8_t info_buffer[80];
   size_t info_len;
-  coap_bin_const_t *hkdf;
+  coap_bin_const_t *hkdf = NULL;
   uint8_t *hkdf_tmp = coap_malloc_type(COAP_STRING, out_len);
 
   if (hkdf_tmp == NULL)
@@ -647,14 +647,15 @@ oscore_build_key(oscore_ctx_t *osc_ctx,
     return NULL;
   }
 
-  oscore_hkdf(osc_ctx->hkdf_alg,
-              salt,
-              ikm,
-              info_buffer,
-              info_len,
-              hkdf_tmp,
-              out_len);
-  hkdf = coap_new_bin_const(hkdf_tmp, out_len);
+  /* If this fails, hkdf_tmp has not been set and must not be used as a key */
+  if (oscore_hkdf(osc_ctx->hkdf_alg,
+                  salt,
+                  ikm,
+                  info_buffer,
+                  info_len,
+                  hkdf_tmp,
+                  out_len))
+    hkdf = coap_new_bin_const(hkdf_tmp, out_len);
   coap_free_type(COAP_STRING, hkdf_tmp);
   return hkdf;
 }
@@ -1107,6 +1108,7 @@ oscore_add_recipient(oscore_ctx_t *osc_ctx, coap_oscore_rcp_conf_t *rcp_conf,
     goto free_rcp_conf;
   }
   memset(rcp_ctx, 0, sizeof(oscore_recipient_ctx_t));
+  oscore_reference_recipient_ctx(rcp_ctx);
 
   if (osc_ctx->master_secret) {
     if (break_key)
@@ -1260,6 +1262,8 @@ oscore_add_recipient(oscore_ctx_t *osc_ctx, coap_oscore_rcp_conf_t *rcp_conf,
                            snd_ctx->sender_id,
                            &coap_str_const_key,
                            cose_key_len(osc_ctx->aead_alg));
+      if (!rcp_ctx->pw_rem_recipient_key)
+        goto fail;
       coap_delete_binary(ikm);
       coap_delete_bin_const(shared_secret);
     } else {
@@ -1281,7 +1285,6 @@ fail:
   rcp_chain = osc_ctx->recipient_chain;
   rcp_ctx->next_recipient = rcp_chain;
   osc_ctx->recipient_chain = rcp_ctx;
-  oscore_reference_recipient_ctx(rcp_ctx);
   /* All configured values are now in rcp_ctx */
   coap_free_type(COAP_STRING, rcp_conf);
   return rcp_ctx;
