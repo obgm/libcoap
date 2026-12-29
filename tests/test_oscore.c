@@ -30,6 +30,89 @@ static coap_context_t *ctx; /* Holds the coap context for most tests */
 
 #define FailIf_CU_ASSERT_PTR_NOT_NULL(value) CU_ASSERT_PTR_NOT_NULL(value); if ((void*)value == NULL) goto fail
 
+/*
+ * If the key derivation fails (here as there is no such algorithm), there is
+ * no key. The buffer meant for it, not written to, must not be used as a key.
+ */
+static void
+t_oscore_build_key_fail(void) {
+  static const uint8_t secret[16] = { 1, 2, 3 };
+  coap_bin_const_t ikm = { sizeof(secret), secret };
+  coap_bin_const_t id = { 1, secret };
+  coap_str_const_t type = { 3, (const uint8_t *)"Key" };
+  oscore_ctx_t osc_ctx;
+  coap_bin_const_t *key;
+
+  memset(&osc_ctx, 0, sizeof(osc_ctx));
+  osc_ctx.hkdf_alg = COSE_HKDF_ALG_HKDF_SHA_256;
+  key = oscore_build_key(&osc_ctx, NULL, &ikm, COSE_ALGORITHM_AES_CCM_16_64_128,
+                         &id, &type, 16);
+  CU_ASSERT_PTR_NOT_NULL(key);
+  coap_delete_bin_const(key);
+
+  osc_ctx.hkdf_alg = (cose_hkdf_alg_t)0;
+  key = oscore_build_key(&osc_ctx, NULL, &ikm, COSE_ALGORITHM_AES_CCM_16_64_128,
+                         &id, &type, 16);
+  CU_ASSERT_PTR_NULL(key);
+  coap_delete_bin_const(key);
+}
+
+#if COAP_OSCORE_GROUP_SUPPORT
+/*
+ * A recipient is not added, and is freed, if there is no pairwise key for it.
+ * The key pairs are the ones of the example in coap-oscore-conf(5).
+ */
+static void
+t_oscore_pairwise_key_fail(void) {
+  static const char conf_data[] =
+      "master_secret,hex,\"0102030405060708090a0b0c0d0e0f10\"\n"
+      "complex_sender,config,'\n"
+      "sender_id,ascii,\"server\"\n"
+      "pairwise_mode,bool,true\n"
+      "gs_private_key,pri_asn1,\"302e020100300506032b657004220420"
+      "475c40ff2a0ff59290a6e815cf9233a186722bfa9e3f5a5aac9cdc6b50b571af\"\n"
+      "gs_public_cred,pub_asn1,\"302a300506032b6570032100"
+      "2de63a7f1a003de75debce4b33f02b8efd5dc39a58e59db56d1975ccdc23eae1\"\n"
+      "'\n"
+      "complex_recipient,config,'\n"
+      "recipient_id,ascii,\"client\"\n"
+      "pairwise_mode,bool,true\n"
+      "gr_public_cred,pub_asn1,\"302a300506032b6570032100"
+      "cca3677a114856e5a0e605c13796178fad7c3329a980bc32cb406b928fa23f30\"\n"
+      "'\n";
+  const coap_str_const_t conf = { sizeof(conf_data)-1,
+                                  (const uint8_t *)conf_data
+                                };
+  coap_oscore_conf_t *oscore_conf;
+  coap_oscore_rcp_conf_t *rcp_conf;
+  coap_bin_const_t *master_secret;
+  oscore_ctx_t *osc_ctx;
+
+  if (!coap_oscore_pairwise_is_supported())
+    return;
+
+  oscore_conf = coap_new_oscore_conf(conf, NULL, NULL, 0);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(oscore_conf);
+  /* The recipient is added further down */
+  rcp_conf = oscore_conf->recipient_chain;
+  oscore_conf->recipient_chain = NULL;
+  coap_context_oscore_server(ctx, oscore_conf);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(rcp_conf);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(ctx->p_osc_ctx);
+
+  /* Without a master secret, only the pairwise keys are derived */
+  osc_ctx = ctx->p_osc_ctx;
+  master_secret = osc_ctx->master_secret;
+  osc_ctx->master_secret = NULL;
+  osc_ctx->hkdf_alg = (cose_hkdf_alg_t)0;
+  CU_ASSERT_PTR_NULL(oscore_add_recipient(osc_ctx, rcp_conf, 0));
+  CU_ASSERT_PTR_NULL(osc_ctx->recipient_chain);
+  osc_ctx->master_secret = master_secret;
+fail:
+  oscore_free_contexts(ctx);
+}
+#endif /* COAP_OSCORE_GROUP_SUPPORT */
+
 /************************************************************************
  ** RFC8613 tests
  ************************************************************************/
@@ -4044,6 +4127,10 @@ t_init_oscore_tests(void) {
     OSCORE_TEST(t_oscore_option_b_2_wrap);
     OSCORE_TEST(t_oscore_aead_alg_16_64_256);
     OSCORE_TEST(t_find_empty_id_context);
+    OSCORE_TEST(t_oscore_build_key_fail);
+#if COAP_OSCORE_GROUP_SUPPORT
+    OSCORE_TEST(t_oscore_pairwise_key_fail);
+#endif /* COAP_OSCORE_GROUP_SUPPORT */
 #if COAP_CLIENT_SUPPORT
     OSCORE_TEST(t_oscore_decrypt_fail_nstart);
     OSCORE_TEST(t_oscore_echo_nstart);
