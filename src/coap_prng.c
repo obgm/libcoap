@@ -16,7 +16,7 @@
 
 #include "coap3/coap_libcoap_build.h"
 
-#ifdef HAVE_SYS_RANDOM_H
+#if defined(HAVE_SYS_RANDOM_H)
 #include <sys/random.h>
 #endif /* HAVE_SYS_RANDOM_H */
 

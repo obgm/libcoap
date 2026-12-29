@@ -419,11 +419,21 @@ the CoAP client's request.
 
 * Example
 ----
-coap-server -U coaps -A llc[9c:6b:00:12:59:17]:3e
+coap-server -U coaps -A llc[9c:6b:00:12:59:17]:3e -k 12345678
 ----
 Let the server listen on a hardware interface with the MAC address
 '9c:6b:00:12:59:17' on a Service Access Point (SAP) '3e' (in hexadecimal),
 accepting only DTLS connections.
+
+* Example
+----
+coap-server -U coaps -A %no_sockets -k 12345678
+----
+Let the server listen on an application defined no socket interface where
+the server application does all the traffic read / writes, not the libcoap
+layer. This is done in the application  by listening and reading from
+127.0.0.1 with the default port defined by the CoAP protocol. Here, only
+a DTLS connection is handled as defined by the -U option.
 
 FILES
 ------

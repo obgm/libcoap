@@ -409,12 +409,21 @@ application/octet-stream) into resource 'ck' on 'fec0::3' using a token of
 
 * Example
 ----
-coap-client -a llc[70:d8:23:16:52:b5]:3e coaps://llc[9c:6b:00:12:59:17]:3e/time
+coap-client -a llc[70:d8:23:16:52:b5]:3e coaps://llc[9c:6b:00:12:59:17]:3e/time -k 12345678 -u myid
 ----
 Query the resource '/time' on server on a hardware interface with the MAC
 address '9c:6b:00:12:59:17' on the Service Access Point (SAP) '3e' using DTLS,
 receiving the response on a local hardware interface with the MAC address
 '70:d8:23:16:52:b5' on the SAP '3e'.
+
+* Example
+----
+coap-client coap://%no_sockets/some/path
+----
+Query the information in the peer's /some/path, but not using the socket logic
+within libcoap.  Here, the client application does all the read/writes at the
+application level.  It does this by using a socket that connects to 127.0.0.1
+and default port as defined by the CoAP protocol.
 
 FILES
 ------

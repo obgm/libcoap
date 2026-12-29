@@ -122,6 +122,14 @@
 #endif /* COAP_ASYNC_SUPPORT */
 #endif /* ! COAP_SERVER_SUPPORT */
 
+#if defined(WITH_LWIP) || defined(WITH_CONTIKI) || defined(RIOT_VERSION)
+#if COAP_AF_NO_SOCKET_SUPPORT
+/* AF_NO_SOCKET is an address family of the POSIX coap_address_t */
+#undef COAP_AF_NO_SOCKET_SUPPORT
+#define COAP_AF_NO_SOCKET_SUPPORT 0
+#endif /* COAP_AF_NO_SOCKET_SUPPORT */
+#endif /* WITH_LWIP || WITH_CONTIKI || RIOT_VERSION */
+
 #include "coap3/coap.h"
 
 /*

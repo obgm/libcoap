@@ -29,6 +29,14 @@ extern "C" {
  */
 
 /**
+ * Check whether AF_NO_SOCKET (sessions whose bytes the application carries)
+ * is available.
+ *
+ * @return @c 1 if support for AF_NO_SOCKET is available, or @c 0 otherwise.
+ */
+int coap_af_no_socket_is_supported(void);
+
+/**
  * Check whether socket type AF_UNIX is available.
  *
  * @return @c 1 if support for AF_UNIX is available, or @c 0 otherwise.
