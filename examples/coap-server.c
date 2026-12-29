@@ -63,7 +63,9 @@ strndup(const char *s1, size_t n) {
 #include <coap3/coap_defines.h>
 #include <assert.h>
 
+#if COAP_DEBUG_AIDS
 static coap_context_t *global_context;
+#endif
 #if COAP_THREAD_SAFE
 /* Define the number of coap_io_process() threads required */
 #ifndef NUM_SERVER_THREADS
@@ -3167,7 +3169,10 @@ main(int argc, char **argv) {
     hint = (const char *)valid_psk_snis.psk_sni_list[0].new_hint->s;
   }
 
-  global_context = ctx = get_context(addr_str, port_str);
+  ctx = get_context(addr_str, port_str);
+#if COAP_DEBUG_AIDS
+  global_context = ctx;
+#endif
   if (!ctx)
     return -1;
 
