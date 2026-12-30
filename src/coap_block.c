@@ -2356,6 +2356,15 @@ coap_send_q_blocks(coap_session_t *session,
   }
   pdu->lg_xmit = lg_xmit;
 
+  /*
+   * coap_send_internal() below deletes 'pdu' when it is NON (it is queued
+   * instead for CON), but coap_next_block_to_send() further down still reads
+   * pdu->type, pdu->code, pdu->actual_token and duplicates the PDU from it.
+   * Hold a reference across the send and drop it after the last use.
+   */
+  if (send_pdu == COAP_SEND_INC_PDU)
+    coap_pdu_reference_lkd(pdu);
+
   /* Send initial pdu (which deletes 'pdu') */
   if (send_pdu == COAP_SEND_INC_PDU) {
     if (coap_get_block_b(session, pdu, COAP_OPTION_Q_BLOCK1, &l_block) ||
@@ -2370,6 +2379,7 @@ coap_send_q_blocks(coap_session_t *session,
     if (mid == COAP_INVALID_MID) {
       /* Not expected, underlying issue somewhere */
       coap_delete_pdu_lkd(block_pdu);
+      coap_delete_pdu_lkd(pdu);
       return COAP_INVALID_MID;
     }
     coap_ticks(&lg_xmit->last_sent);
@@ -2379,6 +2389,8 @@ coap_send_q_blocks(coap_session_t *session,
   coap_lg_xmit_reference_lkd(lg_xmit);
   l_block = block;
   block_pdu = coap_next_block_to_send(session, lg_xmit, &l_block, pdu, delayqueue_cnt, 1);
+  if (send_pdu == COAP_SEND_INC_PDU)
+    coap_delete_pdu_lkd(pdu);
   if (block_pdu) {
     block = l_block;
   }
