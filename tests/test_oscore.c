@@ -1836,6 +1836,87 @@ fail:
 }
 
 /*
+ * The ID Context is one of the inputs to the HKDF info that derives the
+ * Sender Key, the Recipient Key and the Common IV.  Two security contexts
+ * that differ only in a long ID Context must not end up with the same
+ * keying material.
+ */
+static void
+t_oscore_long_id_context(void) {
+  static const char conf_data_a[] =
+      "master_secret,hex,\"0102030405060708090a0b0c0d0e0f10\"\n"
+      "master_salt,hex,\"9e7ca92223786340\"\n"
+      "id_context,hex,\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
+      "sender_id,hex,\"01\"\n"
+      "recipient_id,hex,\"02\"\n";
+  static const char conf_data_b[] =
+      "master_secret,hex,\"0102030405060708090a0b0c0d0e0f10\"\n"
+      "master_salt,hex,\"9e7ca92223786340\"\n"
+      "id_context,hex,\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"\n"
+      "sender_id,hex,\"01\"\n"
+      "recipient_id,hex,\"02\"\n";
+  const coap_str_const_t conf_a = { sizeof(conf_data_a) - 1,
+                                    (const uint8_t *)conf_data_a
+                                  };
+  const coap_str_const_t conf_b = { sizeof(conf_data_b) - 1,
+                                    (const uint8_t *)conf_data_b
+                                  };
+  coap_oscore_conf_t *oscore_conf;
+  uint8_t sender_key[64];
+  uint8_t common_iv[64];
+  size_t sender_key_len;
+  size_t common_iv_len;
+
+  oscore_conf = coap_new_oscore_conf(conf_a, NULL, NULL, 0);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(oscore_conf);
+  CU_ASSERT(coap_context_oscore_server(ctx, oscore_conf) == 1);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(ctx->p_osc_ctx);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(ctx->p_osc_ctx->id_context);
+  CU_ASSERT(ctx->p_osc_ctx->id_context->length == 80);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(ctx->p_osc_ctx->sender_context);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(ctx->p_osc_ctx->sender_context->sender_key);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(ctx->p_osc_ctx->common_iv);
+  sender_key_len = ctx->p_osc_ctx->sender_context->sender_key->length;
+  common_iv_len = ctx->p_osc_ctx->common_iv->length;
+  CU_ASSERT(sender_key_len > 0 && sender_key_len <= sizeof(sender_key));
+  CU_ASSERT(common_iv_len > 0 && common_iv_len <= sizeof(common_iv));
+  if (sender_key_len == 0 || sender_key_len > sizeof(sender_key) ||
+      common_iv_len == 0 || common_iv_len > sizeof(common_iv))
+    goto fail;
+  memcpy(sender_key,
+         ctx->p_osc_ctx->sender_context->sender_key->s,
+         sender_key_len);
+  memcpy(common_iv, ctx->p_osc_ctx->common_iv->s, common_iv_len);
+  oscore_free_contexts(ctx);
+
+  oscore_conf = coap_new_oscore_conf(conf_b, NULL, NULL, 0);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(oscore_conf);
+  CU_ASSERT(coap_context_oscore_server(ctx, oscore_conf) == 1);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(ctx->p_osc_ctx);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(ctx->p_osc_ctx->sender_context);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(ctx->p_osc_ctx->sender_context->sender_key);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(ctx->p_osc_ctx->common_iv);
+
+  CU_ASSERT(ctx->p_osc_ctx->sender_context->sender_key->length ==
+            sender_key_len);
+  CU_ASSERT(memcmp(ctx->p_osc_ctx->sender_context->sender_key->s,
+                   sender_key,
+                   sender_key_len) != 0);
+  CU_ASSERT(ctx->p_osc_ctx->common_iv->length == common_iv_len);
+  CU_ASSERT(memcmp(ctx->p_osc_ctx->common_iv->s, common_iv, common_iv_len) !=
+            0);
+
+fail:
+  oscore_free_contexts(ctx);
+}
+
+/*
  * t_find_1: External find with single recipient.
  * Context is registered on coap_context and freed with oscore_free_contexts().
  */
@@ -4044,6 +4125,7 @@ t_init_oscore_tests(void) {
     OSCORE_TEST(t_oscore_option_b_2_wrap);
     OSCORE_TEST(t_oscore_aead_alg_16_64_256);
     OSCORE_TEST(t_find_empty_id_context);
+    OSCORE_TEST(t_oscore_long_id_context);
 #if COAP_CLIENT_SUPPORT
     OSCORE_TEST(t_oscore_decrypt_fail_nstart);
     OSCORE_TEST(t_oscore_echo_nstart);
