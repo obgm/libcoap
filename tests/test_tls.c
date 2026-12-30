@@ -577,34 +577,6 @@ t_tls_mbedtls_construction_failure(void) {
 #endif /* HAVE_MBEDTLS_TEST_ALLOCATOR */
 
 #if COAP_SERVER_SUPPORT && COAP_IPV4_SUPPORT
-static unsigned int tls_hello_write_count;
-static size_t tls_hello_write_len;
-static int tls_hello_write_overflow;
-static uint8_t tls_hello_write_data[512];
-
-static void
-t_tls_hello_write_reset(void) {
-  tls_hello_write_count = 0;
-  tls_hello_write_len = 0;
-  tls_hello_write_overflow = 0;
-  memset(tls_hello_write_data, 0, sizeof(tls_hello_write_data));
-}
-
-static ssize_t
-t_tls_hello_write_cb(coap_session_t *session COAP_UNUSED,
-                     const uint8_t *data,
-                     size_t datalen) {
-  if (tls_hello_write_count == 0) {
-    tls_hello_write_len = datalen;
-    if (datalen <= sizeof(tls_hello_write_data))
-      memcpy(tls_hello_write_data, data, datalen);
-    else
-      tls_hello_write_overflow = 1;
-  }
-  tls_hello_write_count++;
-  return (ssize_t)datalen;
-}
-
 static uint32_t
 t_tls_u24(const uint8_t *p) {
   return ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | p[2];
@@ -723,23 +695,36 @@ t_tls_build_cookie_client_hello(const uint8_t *client_hello,
 static void
 t_tls10(void) {
   static const uint8_t client_hello[] = {
-    0x16, 0xfe, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x78, 0x01, 0x00, 0x00,
-    0x6c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x6c, 0xfe, 0xfd, 0x73, 0xf8, 0x35, 0x82, 0x43,
-    0x39, 0xd4, 0x08, 0x0b, 0x8d, 0x23, 0x15, 0x8e,
-    0xb6, 0xe5, 0x12, 0xc7, 0x6c, 0x3d, 0x2d, 0xcf,
-    0x8e, 0x8a, 0xed, 0xf8, 0xc7, 0x4c, 0xd4, 0x5b,
-    0xe6, 0xf5, 0xb4, 0x00, 0x00, 0x00, 0x0a, 0x00,
-    0xa8, 0x00, 0xa9, 0xc0, 0xa5, 0xcc, 0xab, 0x00,
-    0xff, 0x01, 0x00, 0x00, 0x38, 0x00, 0x0d, 0x00,
-    0x28, 0x00, 0x26, 0x04, 0x03, 0x05, 0x03, 0x06,
-    0x03, 0x08, 0x07, 0x08, 0x09, 0x08, 0x0a, 0x08,
-    0x0b, 0x08, 0x04, 0x08, 0x05, 0x08, 0x06, 0x04,
-    0x01, 0x05, 0x01, 0x06, 0x01, 0x03, 0x03, 0x03,
-    0x01, 0x03, 0x02, 0x04, 0x02, 0x05, 0x02, 0x06,
-    0x02, 0x00, 0x17, 0x00, 0x00, 0x00, 0x23, 0x00,
-    0x00, 0x00, 0x16, 0x00, 0x00
+    0x16,             /* content type: handshake */
+    0xfe, 0xff,       /* version: DTLS 1.0 */
+    0x00, 0x00,       /* epoch */
+    0x00, 0x00, 0x00, /* sequence number */
+    0x00, 0x00, 0x00,
+    0x00, 0x36,       /* length */
+    0x01,             /* handshake type: Client Hello */
+    0x00, 0x00, 0x2a, /* length */
+    0x00, 0x00,       /* message sequence */
+    0x00, 0x00, 0x00, /* fragment offset */
+    0x00, 0x00, 0x2a, /* fragment length */
+    0xfe, 0xfd,       /* version: DTLS 1.2 */
+    /* random */
+    0x73, 0xf8, 0x35, 0x82, 0x43, 0x39, 0xd4, 0x08,
+    0x0b, 0x8d, 0x23, 0x15, 0x8e, 0xb6, 0xe5, 0x12,
+    0xc7, 0x6c, 0x3d, 0x2d, 0xcf, 0x8e, 0x8a, 0xed,
+    0xf8, 0xc7, 0x4c, 0xd4, 0x5b, 0xe6, 0xf5, 0xb4,
+    0x00,             /* session ID length */
+    0x00,             /* cookie length */
+    0x00, 0x02,       /* cipher suites length */
+    0xc0, 0xa8,       /* TLS_PSK_WITH_AES_128_CCM_8 */
+    0x01,             /* compression methods length */
+    0x00,             /* compression method: null */
+  };
+  static const uint8_t server_hello_expected[] = {
+    0x16,             /* content type: handshake */
+    0xfe, 0xfd,       /* version: DTLS 1.2 */
+    0x00, 0x00,       /* epoch */
+    0x00, 0x00, 0x00, /* sequence number */
+    0x00, 0x00, 0x01,
   };
   static const uint8_t psk[] = "secretPSK";
   uint8_t cookie[64];
@@ -749,18 +734,21 @@ t_tls10(void) {
   uint8_t second_client_hello[256];
   size_t bad_client_hello_len = sizeof(bad_client_hello);
   size_t second_client_hello_len = sizeof(second_client_hello);
+  uint8_t tls_hello_write_data[512];
   coap_context_t *ctx;
   coap_dtls_spsk_t setup_data;
-  coap_endpoint_t endpoint;
-  coap_session_t *session;
-  coap_tls_version_t *version;
+  coap_address_t listen_addr;
+  coap_endpoint_t *endpoint;
+  ssize_t transceive_len;
+  int sock;
   int ret;
 
   if (!coap_dtls_is_supported() || !coap_dtls_psk_is_supported())
     return;
-  version = coap_get_tls_library_version();
-  if (version && version->type == COAP_TLS_LIBRARY_TINYDTLS)
-    return;
+#if COAP_WITH_LIBOPENHITLS
+  /* openHiTLS does not support TLS_PSK_WITH_AES_128_CCM_8 at all */
+  return;
+#endif
 
   ctx = coap_new_context(NULL);
   ReturnIf_CU_ASSERT_PTR_NOT_NULL(ctx);
@@ -771,38 +759,29 @@ t_tls10(void) {
   setup_data.psk_info.key.length = sizeof(psk) - 1;
   CU_ASSERT(coap_context_set_psk2(ctx, &setup_data) == 1);
 
-  memset(&endpoint, 0, sizeof(endpoint));
-  endpoint.context = ctx;
-  endpoint.proto = COAP_PROTO_DTLS;
-  endpoint.default_mtu = COAP_DEFAULT_MTU;
-  t_tls_init_address(&endpoint.bind_addr, 5684);
-
-  session = coap_malloc_type(COAP_SESSION, sizeof(*session));
-  ReturnIf_CU_ASSERT_PTR_NOT_NULL(session);
-  memset(session, 0, sizeof(*session));
-  session->proto = COAP_PROTO_DTLS;
-  session->type = COAP_SESSION_TYPE_HELLO;
-  session->state = COAP_SESSION_STATE_NONE;
-  session->mtu = COAP_DEFAULT_MTU;
-  session->context = ctx;
-  session->endpoint = &endpoint;
-  session->sock.lfunc[COAP_LAYER_TLS].l_write = t_tls_hello_write_cb;
-  t_tls_init_address(&session->addr_info.local, 5684);
-  t_tls_init_address(&session->addr_info.remote, 56840);
-
-  t_tls_hello_write_reset();
-  ret = coap_dtls_hello(session, client_hello, sizeof(client_hello));
-  CU_ASSERT(ret == 0 || ret == 1);
-  if (ret == 1)
+  t_tls_init_address(&listen_addr, 0);
+  endpoint = coap_new_endpoint(ctx, &listen_addr, COAP_PROTO_DTLS);
+  if (!endpoint) {
+    CU_ASSERT_PTR_NOT_NULL(endpoint);
     goto finish;
+  }
+
+  sock = socket(AF_INET, SOCK_DGRAM, 0);
+  if (sock == -1) {
+    CU_ASSERT(sock != -1);
+    goto finish;
+  }
+  ret = connect(sock, &endpoint->bind_addr.addr.sa, endpoint->bind_addr.size);
   CU_ASSERT(ret == 0);
-  CU_ASSERT(tls_hello_write_count == 1);
-  CU_ASSERT(tls_hello_write_len > 0);
-  CU_ASSERT(tls_hello_write_overflow == 0);
-  if (tls_hello_write_overflow)
-    goto finish;
+  transceive_len = send(sock, client_hello, sizeof(client_hello), 0);
+  CU_ASSERT(transceive_len == sizeof(client_hello));
+
+  coap_io_process(ctx, COAP_IO_NO_WAIT);
+  transceive_len = recv(sock, tls_hello_write_data, sizeof(tls_hello_write_data), 0);
+  CU_ASSERT(transceive_len > 0);
+
   CU_ASSERT(t_tls_extract_hvr_cookie(tls_hello_write_data,
-                                     tls_hello_write_len,
+                                     transceive_len,
                                      cookie, sizeof(cookie),
                                      &cookie_len) == 1);
   CU_ASSERT(cookie_len > 0);
@@ -822,26 +801,35 @@ t_tls10(void) {
                                             bad_client_hello,
                                             &bad_client_hello_len) == 1);
 
-  t_tls_hello_write_reset();
-  ret = coap_dtls_hello(session, bad_client_hello, bad_client_hello_len);
-  CU_ASSERT(ret == 0);
-  CU_ASSERT(tls_hello_write_count == 1);
-  CU_ASSERT(tls_hello_write_len > 0);
+  transceive_len = send(sock, bad_client_hello, bad_client_hello_len, 0);
+  CU_ASSERT(transceive_len == (ssize_t)bad_client_hello_len);
+
+  coap_io_process(ctx, COAP_IO_NO_WAIT);
+  transceive_len = recv(sock, tls_hello_write_data, sizeof(tls_hello_write_data), 0);
+  CU_ASSERT(transceive_len > 0);
+
   CU_ASSERT(t_tls_extract_hvr_cookie(tls_hello_write_data,
-                                     tls_hello_write_len,
+                                     transceive_len,
                                      cookie, sizeof(cookie),
                                      &cookie_len) == 1);
 
-  t_tls_hello_write_reset();
-  ret = coap_dtls_hello(session, second_client_hello,
-                        second_client_hello_len);
-  CU_ASSERT(ret == 1);
+  transceive_len = send(sock, second_client_hello, second_client_hello_len, 0);
+  CU_ASSERT(transceive_len == (ssize_t)second_client_hello_len);
+
+  coap_io_process(ctx, COAP_IO_NO_WAIT);
+
+  transceive_len = recv(sock, tls_hello_write_data, sizeof(tls_hello_write_data), 0);
+
+#if COAP_WITH_LIBWOLFSSL && !defined(WOLFSSL_STATIC_PSK)
+  /* to support TLS_PSK_WITH_AES_128_CCM_8, wolfSSL has to be built with WOLFSSL_STATIC_PSK */
+  goto finish;
+#endif
+
+  CU_ASSERT(transceive_len >= (ssize_t)sizeof(server_hello_expected));
+  CU_ASSERT(memcmp(tls_hello_write_data, server_hello_expected, sizeof(server_hello_expected)) == 0);
+  CU_ASSERT(tls_hello_write_data[13] == 0x02); /* Server Hello */
 
 finish:
-  if (session->tls)
-    coap_dtls_free_session(session);
-  coap_delete_bin_const(session->client_cid);
-  coap_free_type(COAP_SESSION, session);
   coap_free_context(ctx);
 }
 #endif /* COAP_SERVER_SUPPORT && COAP_IPV4_SUPPORT */

@@ -1176,6 +1176,8 @@ coap_dtls_new_context(coap_context_t *coap_context) {
     if (!context->dtls.ctx)
       goto error;
     SSL_CTX_set_min_proto_version(context->dtls.ctx, DTLS1_2_VERSION);
+    /* RFC 7252 requires TLS_PSK_WITH_AES_128_CCM_8 only available at security level 0 */
+    SSL_CTX_set_security_level(context->dtls.ctx, 0);
     SSL_CTX_set_app_data(context->dtls.ctx, &context->dtls);
     SSL_CTX_set_read_ahead(context->dtls.ctx, 1);
     coap_set_user_prefs(context->dtls.ctx);
@@ -2775,6 +2777,8 @@ tls_server_name_call_back(SSL *ssl,
         if (!ctx)
           goto error;
         SSL_CTX_set_min_proto_version(ctx, DTLS1_2_VERSION);
+        /* RFC 7252 requires TLS_PSK_WITH_AES_128_CCM_8 only available at security level 0 */
+        SSL_CTX_set_security_level(ctx, 0);
         SSL_CTX_set_app_data(ctx, &context->dtls);
         SSL_CTX_set_read_ahead(ctx, 1);
         coap_set_user_prefs(ctx);
@@ -2879,6 +2883,8 @@ psk_tls_server_name_call_back(SSL *ssl,
         if (!ctx)
           goto error;
         SSL_CTX_set_min_proto_version(ctx, DTLS1_2_VERSION);
+        /* RFC 7252 requires TLS_PSK_WITH_AES_128_CCM_8 only available at security level 0 */
+        SSL_CTX_set_security_level(ctx, 0);
         SSL_CTX_set_app_data(ctx, &o_context->dtls);
         SSL_CTX_set_read_ahead(ctx, 1);
         SSL_CTX_set_cipher_list(ctx, COAP_OPENSSL_CIPHERS);
