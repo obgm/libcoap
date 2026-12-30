@@ -1337,7 +1337,7 @@ setup_pki_credentials(gnutls_certificate_credentials_t *pki_credentials,
       if ((ret = gnutls_certificate_set_x509_key_file(*pki_credentials,
                                                       key.key.define.public_cert.s_byte,
                                                       key.key.define.private_key.s_byte,
-                                                      GNUTLS_X509_FMT_DER) < 0)) {
+                                                      GNUTLS_X509_FMT_DER)) < 0) {
         return coap_dtls_define_issue(COAP_DEFINE_KEY_PUBLIC,
                                       COAP_DEFINE_FAIL_BAD,
                                       &key, role, ret);
@@ -1425,7 +1425,7 @@ setup_pki_credentials(gnutls_certificate_credentials_t *pki_credentials,
     case COAP_PKI_KEY_DEF_PEM:
       if ((ret = gnutls_certificate_set_x509_trust_file(*pki_credentials,
                                                         key.key.define.ca.s_byte,
-                                                        GNUTLS_X509_FMT_PEM) < 0)) {
+                                                        GNUTLS_X509_FMT_PEM)) < 0) {
         return coap_dtls_define_issue(COAP_DEFINE_KEY_CA,
                                       COAP_DEFINE_FAIL_BAD,
                                       &key, role, ret);
@@ -1458,7 +1458,7 @@ setup_pki_credentials(gnutls_certificate_credentials_t *pki_credentials,
     case COAP_PKI_KEY_DEF_DER: /* define ca */
       if ((ret = gnutls_certificate_set_x509_trust_file(*pki_credentials,
                                                         key.key.define.ca.s_byte,
-                                                        GNUTLS_X509_FMT_DER) < 0)) {
+                                                        GNUTLS_X509_FMT_DER)) < 0) {
         return coap_dtls_define_issue(COAP_DEFINE_KEY_CA,
                                       COAP_DEFINE_FAIL_BAD,
                                       &key, role, ret);
@@ -1480,7 +1480,8 @@ setup_pki_credentials(gnutls_certificate_credentials_t *pki_credentials,
           gnutls_free(ca.data);
         return coap_dtls_define_issue(COAP_DEFINE_KEY_CA,
                                       COAP_DEFINE_FAIL_BAD,
-                                      &key, role, ret);
+                                      &key, role,
+                                      ret < 0 ? ret : GNUTLS_E_NO_CERTIFICATE_FOUND);
       }
       if (alloced_ca_memory)
         gnutls_free(ca.data);
@@ -1491,7 +1492,8 @@ setup_pki_credentials(gnutls_certificate_credentials_t *pki_credentials,
                                                         GNUTLS_X509_FMT_DER)) <= 0) {
         return coap_dtls_define_issue(COAP_DEFINE_KEY_CA,
                                       COAP_DEFINE_FAIL_BAD,
-                                      &key, role, ret);
+                                      &key, role,
+                                      ret < 0 ? ret : GNUTLS_E_NO_CERTIFICATE_FOUND);
       }
       break;
     case COAP_PKI_KEY_DEF_PKCS11_RPK: /* define ca */
@@ -1791,6 +1793,7 @@ post_client_hello_gnutls_pki(gnutls_session_t g_session) {
                                           (i+1)*sizeof(pki_sni_entry));
       g_context->pki_sni_entry_list[i].sni = gnutls_strdup(name);
       g_context->pki_sni_entry_list[i].pki_key = *new_entry;
+      g_context->pki_sni_entry_list[i].pki_credentials = NULL;
       sni_setup_data = g_context->setup_data;
       sni_setup_data.pki_key = *new_entry;
       if ((ret = setup_pki_credentials(&g_context->pki_sni_entry_list[i].pki_credentials,
@@ -1802,6 +1805,10 @@ post_client_hello_gnutls_pki(gnutls_session_t g_session) {
                                    GNUTLS_A_BAD_CERTIFICATE));
         g_env->sent_alert = 1;
         ret = keep_ret;
+        gnutls_free(g_context->pki_sni_entry_list[i].sni);
+        if (g_context->pki_sni_entry_list[i].pki_credentials != NULL)
+          gnutls_certificate_free_credentials(
+              g_context->pki_sni_entry_list[i].pki_credentials);
         goto end;
       }
       g_context->pki_sni_count++;
@@ -2169,6 +2176,45 @@ receive_timeout(gnutls_transport_ptr_t context, unsigned int ms COAP_UNUSED) {
   return 1;
 }
 
+static void
+coap_dtls_free_gnutls_env(coap_gnutls_context_t *g_context,
+                          coap_gnutls_env_t *g_env,
+                          coap_free_bye_t free_bye) {
+  if (g_env) {
+    /* It is suggested not to use GNUTLS_SHUT_RDWR in DTLS
+     * connections because the peer's closure message might
+     * be lost */
+    if (free_bye != COAP_FREE_BYE_NONE && !g_env->sent_alert) {
+      /* Only do this if appropriate */
+      gnutls_bye(g_env->g_session, free_bye == COAP_FREE_BYE_AS_UDP ?
+                 GNUTLS_SHUT_WR : GNUTLS_SHUT_RDWR);
+    }
+    gnutls_deinit(g_env->g_session);
+    g_env->g_session = NULL;
+    if (g_context->psk_pki_enabled & IS_PSK) {
+      if ((g_context->psk_pki_enabled & IS_CLIENT) &&
+          g_env->psk_cl_credentials != NULL) {
+        gnutls_psk_free_client_credentials(g_env->psk_cl_credentials);
+        g_env->psk_cl_credentials = NULL;
+      } else {
+        /* YUK - A memory leak in 3.3.0 (fixed by 3.3.26) of hint */
+        if (g_env->psk_sv_credentials != NULL)
+          gnutls_psk_free_server_credentials(g_env->psk_sv_credentials);
+        g_env->psk_sv_credentials = NULL;
+      }
+    }
+    if ((g_context->psk_pki_enabled & IS_PKI) ||
+        (g_context->psk_pki_enabled &
+         (IS_PSK | IS_PKI | IS_CLIENT)) == IS_CLIENT) {
+      if (g_env->pki_credentials != NULL)
+        gnutls_certificate_free_credentials(g_env->pki_credentials);
+      g_env->pki_credentials = NULL;
+    }
+    gnutls_free(g_env->coap_ssl_data.cookie_key.data);
+    gnutls_free(g_env);
+  }
+}
+
 static coap_gnutls_env_t *
 coap_dtls_new_gnutls_env(coap_session_t *c_session, int type) {
   coap_gnutls_context_t *g_context =
@@ -2226,47 +2272,8 @@ coap_dtls_new_gnutls_env(coap_session_t *c_session, int type) {
   return g_env;
 
 fail:
-  if (g_env)
-    gnutls_free(g_env);
+  coap_dtls_free_gnutls_env(g_context, g_env, COAP_FREE_BYE_NONE);
   return NULL;
-}
-
-static void
-coap_dtls_free_gnutls_env(coap_gnutls_context_t *g_context,
-                          coap_gnutls_env_t *g_env,
-                          coap_free_bye_t free_bye) {
-  if (g_env) {
-    /* It is suggested not to use GNUTLS_SHUT_RDWR in DTLS
-     * connections because the peer's closure message might
-     * be lost */
-    if (free_bye != COAP_FREE_BYE_NONE && !g_env->sent_alert) {
-      /* Only do this if appropriate */
-      gnutls_bye(g_env->g_session, free_bye == COAP_FREE_BYE_AS_UDP ?
-                 GNUTLS_SHUT_WR : GNUTLS_SHUT_RDWR);
-    }
-    gnutls_deinit(g_env->g_session);
-    g_env->g_session = NULL;
-    if (g_context->psk_pki_enabled & IS_PSK) {
-      if ((g_context->psk_pki_enabled & IS_CLIENT) &&
-          g_env->psk_cl_credentials != NULL) {
-        gnutls_psk_free_client_credentials(g_env->psk_cl_credentials);
-        g_env->psk_cl_credentials = NULL;
-      } else {
-        /* YUK - A memory leak in 3.3.0 (fixed by 3.3.26) of hint */
-        if (g_env->psk_sv_credentials != NULL)
-          gnutls_psk_free_server_credentials(g_env->psk_sv_credentials);
-        g_env->psk_sv_credentials = NULL;
-      }
-    }
-    if ((g_context->psk_pki_enabled & IS_PKI) ||
-        (g_context->psk_pki_enabled &
-         (IS_PSK | IS_PKI | IS_CLIENT)) == IS_CLIENT) {
-      gnutls_certificate_free_credentials(g_env->pki_credentials);
-      g_env->pki_credentials = NULL;
-    }
-    gnutls_free(g_env->coap_ssl_data.cookie_key.data);
-    gnutls_free(g_env);
-  }
 }
 
 #if COAP_SERVER_SUPPORT
@@ -2841,7 +2848,8 @@ coap_tls_new_client_session(coap_session_t *c_session) {
   gnutls_transport_set_ptr(g_env->g_session, c_session);
 
   gnutls_priority_set(g_env->g_session, g_context->priority_cache);
-  setup_client_ssl_session(c_session, g_env);
+  G_CHECK(setup_client_ssl_session(c_session, g_env),
+          "setup_client_ssl_session");
 
   gnutls_handshake_set_timeout(g_env->g_session, GNUTLS_DEFAULT_HANDSHAKE_TIMEOUT);
 
@@ -2850,8 +2858,7 @@ coap_tls_new_client_session(coap_session_t *c_session) {
   return g_env;
 
 fail:
-  if (g_env)
-    gnutls_free(g_env);
+  coap_dtls_free_gnutls_env(g_context, g_env, COAP_FREE_BYE_NONE);
   return NULL;
 }
 #endif /* COAP_CLIENT_SUPPORT */
@@ -2881,7 +2888,8 @@ coap_tls_new_server_session(coap_session_t *c_session) {
   /* So we can track the coap_session_t in callbacks */
   gnutls_transport_set_ptr(g_env->g_session, c_session);
 
-  setup_server_ssl_session(c_session, g_env);
+  G_CHECK(setup_server_ssl_session(c_session, g_env),
+          "setup_server_ssl_session");
 
   gnutls_priority_set(g_env->g_session, g_context->priority_cache);
   gnutls_handshake_set_timeout(g_env->g_session,
@@ -2892,6 +2900,7 @@ coap_tls_new_server_session(coap_session_t *c_session) {
   return g_env;
 
 fail:
+  coap_dtls_free_gnutls_env(g_context, g_env, COAP_FREE_BYE_NONE);
   return NULL;
 }
 #endif /* COAP_SERVER_SUPPORT */
