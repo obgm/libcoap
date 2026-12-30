@@ -1102,6 +1102,7 @@ t_parse_uri33(void) {
   coap_delete_pdu(pdu);
 }
 
+#if COAP_AF_LLC_SUPPORT
 static void
 t_parse_uri34(void) {
   const char *uri_s = "coap://llc[00:11:22:33:44:55]:DC/time";
@@ -1121,6 +1122,7 @@ t_parse_uri34(void) {
   CU_ASSERT(uri.query.length == 0);
   CU_ASSERT(uri.query.s == NULL);
 }
+#endif /* COAP_AF_LLC_SUPPORT */
 
 /* Reconstruct the Uri-Query options with coap_get_query() and compare against
    the expected string. want == NULL expects coap_get_query() to return NULL
@@ -1268,7 +1270,9 @@ t_init_uri_tests(void) {
   URI_TEST(suite, t_parse_uri31);
   URI_TEST(suite, t_parse_uri32);
   URI_TEST(suite, t_parse_uri33);
+#if COAP_AF_LLC_SUPPORT
   URI_TEST(suite, t_parse_uri34);
+#endif /* COAP_AF_LLC_SUPPORT */
   URI_TEST(suite, t_parse_uri35);
   URI_TEST(suite, t_parse_uri36);
   URI_TEST(suite, t_parse_uri37);
