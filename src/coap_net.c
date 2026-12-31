@@ -5348,6 +5348,42 @@ coap_call_response_handler(coap_session_t *session,
   coap_free_type(COAP_STRING, body_data);
 }
 
+static int
+coap_retry_response_seen(coap_session_t *session, coap_mid_t mid) {
+  coap_retry_response_t *entry, *tmp;
+  coap_tick_t now;
+  int found = 0;
+
+  coap_ticks(&now);
+  LL_FOREACH_SAFE(session->retry_responses, entry, tmp) {
+    if (!coap_ticks_lt(now, entry->expires)) {
+      LL_DELETE(session->retry_responses, entry);
+      coap_free_type(COAP_STRING, entry);
+    } else if (entry->mid == mid) {
+      found = 1;
+    }
+  }
+  return found;
+}
+
+static int
+coap_remember_retry_response(coap_session_t *session, coap_mid_t mid) {
+  coap_retry_response_t *entry;
+  coap_tick_t now;
+
+  /* Discard expired entries before allocating another one. */
+  coap_retry_response_seen(session, mid);
+  entry = coap_malloc_type(COAP_STRING, sizeof(*entry));
+  if (!entry)
+    return 0;
+  coap_ticks(&now);
+  entry->mid = mid;
+  entry->expires = now + (coap_tick_t)COAP_EXCHANGE_LIFETIME(session) *
+                   COAP_TICKS_PER_SECOND;
+  LL_PREPEND(session->retry_responses, entry);
+  return 1;
+}
+
 static void
 handle_response(coap_context_t *context, coap_session_t *session,
                 coap_pdu_t *sent, coap_pdu_t *rcvd) {
@@ -5482,6 +5518,16 @@ handle_response(coap_context_t *context, coap_session_t *session,
         coap_free_node(node);
         goto report_retry_response;
       }
+      if (COAP_PROTO_NOT_RELIABLE(session->proto) &&
+          rcvd->type == COAP_MESSAGE_CON &&
+          !coap_remember_retry_response(session, rcvd->mid)) {
+        coap_log_warn("retransmit delay: cannot remember response\n");
+        sent->mid = old_mid;
+        coap_pdu_encode_header(sent, session->proto);
+        coap_free_node(node);
+        goto report_retry_response;
+      }
+
       coap_pdu_reference_lkd(sent);
       node->id = sent->mid;
       node->pdu = sent;
@@ -6096,10 +6142,6 @@ coap_dispatch_pdu(coap_context_t *context, coap_session_t *session,
     break;
 
   case COAP_MESSAGE_CON:
-    /* find message token in sendqueue to stop retransmission */
-    if (pdu->code != 0)
-      coap_remove_from_queue_token(&context->sendqueue, session, &pdu->actual_token, &sent);
-
     /* check for oscore issue or unknown critical options in non-signaling messages */
     if (oscore_invalid ||
         (!COAP_PDU_IS_SIGNALING(pdu) &&
@@ -6120,6 +6162,17 @@ coap_dispatch_pdu(coap_context_t *context, coap_session_t *session,
       }
       goto cleanup;
     }
+#if COAP_CLIENT_SUPPORT
+    if ((pdu->code == COAP_RESPONSE_CODE(503) ||
+         pdu->code == COAP_RESPONSE_CODE(429)) &&
+        coap_retry_response_seen(session, pdu->mid)) {
+      coap_send_ack_lkd(session, pdu);
+      goto cleanup;
+    }
+#endif /* COAP_CLIENT_SUPPORT */
+    /* A separate response stops retransmission of the matching request. */
+    if (pdu->code != 0)
+      coap_remove_from_queue_token(&context->sendqueue, session, &pdu->actual_token, &sent);
     break;
   default:
     break;
