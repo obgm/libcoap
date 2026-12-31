@@ -698,8 +698,8 @@ coap_check_dots(const uint8_t *s, size_t len) {
     if (s[1] == '2' && (s[2] == 'E' || s[2] == 'e')) {
       s += 2;
       len -= 2;
+      p = '.';
     }
-    p = '.';
   }
   if (p != '.')
     return 0;
@@ -714,8 +714,8 @@ coap_check_dots(const uint8_t *s, size_t len) {
   if (p == '%' && len >=3) {
     if (s[1] == '2' && (s[2] == 'E' || s[2] == 'e')) {
       len -= 2;
+      p = '.';
     }
-    p = '.';
   }
   if (p != '.')
     return 0;
