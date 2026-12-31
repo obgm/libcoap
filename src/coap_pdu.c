@@ -724,6 +724,7 @@ coap_insert_option(coap_pdu_t *pdu, coap_option_num_t number, size_t len,
   size_t opt_delta;
   coap_option_t decode;
   size_t shrink = 0;
+  int duplicate = 0;
 
   if (number >= pdu->max_opt)
     return coap_add_option_internal(pdu, number, len, data);
@@ -741,6 +742,8 @@ coap_insert_option(coap_pdu_t *pdu, coap_option_num_t number, size_t len,
       /* Found where to insert */
       break;
     }
+    if (opt_iter.number == number)
+      duplicate = 1;
     prev_number = opt_iter.number;
   }
   if (option == NULL) {
@@ -756,7 +759,7 @@ coap_insert_option(coap_pdu_t *pdu, coap_option_num_t number, size_t len,
   if (!coap_opt_parse(option, pdu->used_size - (option - pdu->token), &decode))
     return 0;
   opt_delta = opt_iter.number - number;
-  if (opt_delta == 0) {
+  if (duplicate) {
     if (!coap_option_check_repeatable(pdu, number))
       return 0;
   }
