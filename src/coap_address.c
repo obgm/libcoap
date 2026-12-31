@@ -1232,7 +1232,12 @@ coap_address_copy(coap_address_t *dst, const coap_address_t *src) {
     }
 #endif /* COAP_IPV4_SUPPORT */
     else {
-      memcpy(&dst->addr, &src->addr, src->size);
+      size_t size = src->size;
+
+      if (size > sizeof(dst->addr))
+        size = sizeof(dst->addr);
+      dst->size = (socklen_t)size;
+      memcpy(&dst->addr, &src->addr, size);
     }
 #endif
 }
