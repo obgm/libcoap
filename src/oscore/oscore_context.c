@@ -759,20 +759,22 @@ oscore_update_ctx(oscore_ctx_t *osc_ctx, coap_bin_const_t *id_context) {
   else
     coap_delete_bin_const(temp);
 #if COAP_OSCORE_GROUP_SUPPORT
-  /* Signature Encryption Key */
-  temp = osc_ctx->sign_enc_key;
-  osc_ctx->sign_enc_key =
-      oscore_build_key(osc_ctx,
-                       osc_ctx->master_salt,
-                       osc_ctx->master_secret,
-                       osc_ctx->alg_group_enc,
-                       NULL,
-                       &coap_str_const_sekey,
-                       cose_key_len(osc_ctx->alg_group_enc));
-  if (!osc_ctx->sign_enc_key)
-    osc_ctx->sign_enc_key = temp;
-  else
-    coap_delete_bin_const(temp);
+  /* Signature Encryption Key - only defined for a Group/Pairwise context */
+  if (osc_ctx->alg_group_enc) {
+    temp = osc_ctx->sign_enc_key;
+    osc_ctx->sign_enc_key =
+        oscore_build_key(osc_ctx,
+                         osc_ctx->master_salt,
+                         osc_ctx->master_secret,
+                         osc_ctx->alg_group_enc,
+                         NULL,
+                         &coap_str_const_sekey,
+                         cose_key_len(osc_ctx->alg_group_enc));
+    if (!osc_ctx->sign_enc_key)
+      osc_ctx->sign_enc_key = temp;
+    else
+      coap_delete_bin_const(temp);
+  }
 #endif /* COAP_OSCORE_GROUP_SUPPORT */
 
   oscore_log_context(osc_ctx, "Updated Common context");
@@ -808,6 +810,9 @@ oscore_duplicate_ctx(coap_context_t *c_context,
                                               o_osc_ctx->master_salt->length);
   osc_ctx->aead_alg = o_osc_ctx->aead_alg;
   osc_ctx->hkdf_alg = o_osc_ctx->hkdf_alg;
+#if COAP_OSCORE_GROUP_SUPPORT
+  osc_ctx->alg_group_enc = o_osc_ctx->alg_group_enc;
+#endif /* COAP_OSCORE_GROUP_SUPPORT */
   if (id_context)
     osc_ctx->id_context = coap_new_bin_const(id_context->s, id_context->length);
   osc_ctx->ssn_freq = o_osc_ctx->ssn_freq;
@@ -841,17 +846,19 @@ oscore_duplicate_ctx(coap_context_t *c_context,
       goto error;
 
 #if COAP_OSCORE_GROUP_SUPPORT
-    /* Signature Encryption Key */
-    osc_ctx->sign_enc_key =
-        oscore_build_key(osc_ctx,
-                         osc_ctx->master_salt,
-                         osc_ctx->master_secret,
-                         osc_ctx->alg_group_enc,
-                         NULL,
-                         &coap_str_const_sekey,
-                         cose_key_len(osc_ctx->alg_group_enc));
-    if (!osc_ctx->sign_enc_key)
-      goto error;
+    /* Signature Encryption Key - only defined for a Group/Pairwise context */
+    if (osc_ctx->alg_group_enc) {
+      osc_ctx->sign_enc_key =
+          oscore_build_key(osc_ctx,
+                           osc_ctx->master_salt,
+                           osc_ctx->master_secret,
+                           osc_ctx->alg_group_enc,
+                           NULL,
+                           &coap_str_const_sekey,
+                           cose_key_len(osc_ctx->alg_group_enc));
+      if (!osc_ctx->sign_enc_key)
+        goto error;
+    }
 #endif /* COAP_OSCORE_GROUP_SUPPORT */
   }
 

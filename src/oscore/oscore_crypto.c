@@ -108,13 +108,19 @@ oscore_hkdf_expand(cose_hkdf_alg_t hkdf_alg,
                    uint8_t *okm,
                    size_t okm_len) {
   size_t N = (okm_len + 32 - 1) / 32; /* ceil(okm_len/32) */
-  uint8_t *aggregate_buffer = coap_malloc_type(COAP_STRING, 32 + info_len + 1);
-  uint8_t *out_buffer =
-      coap_malloc_type(COAP_STRING, (N + 1) * 32); /* 32 extra bytes to fit the last block */
+  uint8_t *aggregate_buffer;
+  uint8_t *out_buffer;
   size_t i;
   coap_bin_const_t data;
   coap_bin_const_t *hkdf = NULL;
   cose_hmac_alg_t hmac_alg;
+
+  if (okm_len == 0)
+    return 1;
+
+  aggregate_buffer = coap_malloc_type(COAP_STRING, 32 + info_len + 1);
+  out_buffer =
+      coap_malloc_type(COAP_STRING, (N + 1) * 32); /* 32 extra bytes to fit the last block */
 
   if (aggregate_buffer == NULL || out_buffer == NULL)
     goto fail;
