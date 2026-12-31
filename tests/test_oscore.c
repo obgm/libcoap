@@ -3839,6 +3839,513 @@ t_oscore_no_random_r3(void) {
   t_oscore_no_random("rfc8613_b_2,bool,true\n", "rfc8613_b_2,bool,true\n",
                      0, 3);
 }
+
+/* Appendix B.2 client and server, with the client datagrams passing by */
+static struct {
+  coap_context_t *s_ctx;
+  coap_context_t *c_ctx;
+  coap_endpoint_t *endpoint;
+  coap_session_t *c_session;
+  coap_address_t server;
+  const char *client_id;    /* The kid of the client */
+  const char *client_extra; /* More configuration for the client */
+  coap_layer_write_t client_write;
+  int client_writes;
+  int corrupt; /* The client write to corrupt */
+  int twice;   /* Every client write arrives twice */
+  uint8_t request_1[COAP_DEFAULT_MTU]; /* The first client write */
+  size_t request_1_len;
+} t_b_2;
+
+static ssize_t
+t_b_2_write(coap_session_t *session, const uint8_t *data, size_t datalen) {
+  uint8_t copy[COAP_DEFAULT_MTU];
+
+  t_b_2.client_writes++;
+  if (datalen == 0 || datalen > sizeof(copy))
+    return t_b_2.client_write(session, data, datalen);
+  if (t_b_2.request_1_len == 0) {
+    memcpy(t_b_2.request_1, data, datalen);
+    t_b_2.request_1_len = datalen;
+  }
+  memcpy(copy, data, datalen);
+  if (t_b_2.client_writes == t_b_2.corrupt)
+    copy[datalen - 1] ^= 1;
+  if (t_b_2.twice)
+    t_b_2.client_write(session, copy, datalen);
+  return t_b_2.client_write(session, copy, datalen);
+}
+
+static coap_oscore_conf_t *
+t_b_2_conf(const char *sender_id, const char *recipient_id, const char *extra) {
+  char conf_data[256];
+  coap_str_const_t conf = { 0, (const uint8_t *)conf_data };
+
+  conf.length = snprintf(conf_data, sizeof(conf_data),
+                         "master_secret,hex,\"0102030405060708090a0b0c0d0e0f10\"\n"
+                         "master_salt,hex,\"9e7ca92223786340\"\n"
+                         "sender_id,hex,\"%s\"\n"
+                         "recipient_id,hex,\"%s\"\n"
+                         "%s", sender_id, recipient_id, extra);
+  return coap_new_oscore_conf(conf, NULL, NULL, 0);
+}
+
+/* Start the client, or restart it with the address that it already has */
+static int
+t_b_2_start_client(void) {
+  coap_address_t local;
+  coap_oscore_conf_t *oscore_conf;
+  int have_local = t_b_2.c_session != NULL;
+
+  if (have_local)
+    local = *coap_session_get_addr_local(t_b_2.c_session);
+  coap_free_context(t_b_2.c_ctx);
+  t_b_2.c_session = NULL;
+  t_b_2.request_1_len = 0;
+  t_b_2.c_ctx = coap_new_context(NULL);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(t_b_2.c_ctx);
+  coap_register_response_handler(t_b_2.c_ctx, t_echo_response);
+  oscore_conf = t_b_2_conf(t_b_2.client_id, "01", t_b_2.client_extra);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(oscore_conf);
+  t_b_2.c_session = coap_new_client_session_oscore(t_b_2.c_ctx,
+                                                   have_local ? &local : NULL,
+                                                   &t_b_2.server,
+                                                   COAP_PROTO_UDP, oscore_conf);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(t_b_2.c_session);
+  t_b_2.client_write = t_b_2.c_session->sock.lfunc[COAP_LAYER_SESSION].l_write;
+  t_b_2.c_session->sock.lfunc[COAP_LAYER_SESSION].l_write = t_b_2_write;
+  return 1;
+
+fail:
+  return 0;
+}
+
+static int
+t_b_2_start(const char *s_extra) {
+  coap_oscore_conf_t *oscore_conf;
+  coap_resource_t *resource;
+
+  memset(&t_b_2, 0, sizeof(t_b_2));
+  t_b_2.client_id = "";
+  t_b_2.client_extra = "rfc8613_b_2,bool,true\n";
+  coap_address_init(&t_b_2.server);
+  t_b_2.server.size = sizeof(struct sockaddr_in6);
+  t_b_2.server.addr.sin6.sin6_family = AF_INET6;
+  t_b_2.server.addr.sin6.sin6_addr = in6addr_loopback;
+  t_b_2.server.addr.sin6.sin6_port = htons(20026);
+
+  t_b_2.s_ctx = coap_new_context(NULL);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(t_b_2.s_ctx);
+  t_b_2.endpoint = coap_new_endpoint(t_b_2.s_ctx, &t_b_2.server, COAP_PROTO_UDP);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(t_b_2.endpoint);
+  oscore_conf = t_b_2_conf("01", "", s_extra);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(oscore_conf);
+  CU_ASSERT(coap_context_oscore_server(t_b_2.s_ctx, oscore_conf));
+  resource = coap_resource_init(coap_make_str_const("x"), 0);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(resource);
+  coap_register_handler(resource, COAP_REQUEST_GET, t_echo_get);
+  coap_add_resource(t_b_2.s_ctx, resource);
+  return t_b_2_start_client();
+
+fail:
+  return 0;
+}
+
+static void
+t_b_2_stop(void) {
+  coap_free_context(t_b_2.c_ctx);
+  coap_free_context(t_b_2.s_ctx);
+}
+
+static void
+t_b_2_process(void) {
+  int i;
+
+  for (i = 0; i < 20 && t_echo_content == 0; i++) {
+    coap_io_process(t_b_2.s_ctx, 10);
+    coap_io_process(t_b_2.c_ctx, 10);
+  }
+  /* Else the next request is held back until the first timeout */
+  t_b_2.c_session->doing_first = 0;
+}
+
+static void
+t_b_2_send_get(coap_session_t *session, uint8_t token_id) {
+  const uint8_t token[8] = { token_id };
+  coap_pdu_t *pdu;
+
+  t_echo_content = 0;
+  t_b_2.client_writes = 0;
+  pdu = coap_new_pdu(COAP_MESSAGE_CON, COAP_REQUEST_CODE_GET, session);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(pdu);
+  coap_add_token(pdu, sizeof(token), token);
+  coap_add_option(pdu, COAP_OPTION_URI_PATH, 1, (const uint8_t *)"x");
+  CU_ASSERT(coap_send(session, pdu) != COAP_INVALID_MID);
+fail:
+  return;
+}
+
+/* Returns 1 if there is a response to a request, that took @p writes */
+static int
+t_b_2_get(uint8_t token_id, int writes) {
+  t_b_2_send_get(t_b_2.c_session, token_id);
+  t_b_2_process();
+  return t_echo_content == 1 && t_b_2.client_writes == writes;
+}
+
+/* Number of Security Contexts that the server has */
+static int
+t_b_2_contexts(void) {
+  const oscore_ctx_t *osc_ctx = t_b_2.s_ctx->p_osc_ctx;
+  int count = 0;
+
+  if (osc_ctx) {
+    do {
+      count++;
+      osc_ctx = osc_ctx->next;
+    } while (osc_ctx != t_b_2.s_ctx->p_osc_ctx);
+  }
+  return count;
+}
+
+/* As if the message was received from the peer of the session */
+static void
+t_b_2_receive(coap_session_t *session, uint8_t *data, size_t datalen) {
+  FailIf_CU_ASSERT_PTR_NOT_NULL(session);
+  coap_lock_lock(goto fail);
+  coap_handle_dgram(session->context, session, data, datalen);
+  coap_lock_unlock();
+fail:
+  return;
+}
+
+/*
+ * A request, and a response to the request with token_id 1. The kid context
+ * is a CBOR bstr with 8 times 0x55, and neither of them verifies.
+ */
+static uint8_t t_b_2_bad_request[] = {
+  0x51, COAP_REQUEST_CODE_POST, 0x12, 0x34, 0x77,
+  0x9c, 0x19, 0x00, 0x09, 0x48, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+  0xff, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9
+};
+static uint8_t t_b_2_bad_response[] = {
+  0x58, COAP_RESPONSE_CODE(204), 0x12, 0x34, 0x01, 0, 0, 0, 0, 0, 0, 0,
+  0x9b, 0x10, 0x09, 0x48, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+  0xff, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9
+};
+
+/*
+ * RFC8613 Appendix B.2: "If verification fails in any step, the endpoint
+ * stops processing that message", and it is the request verified in step 4
+ * that replaces the previous Security Context. So, neither a request that
+ * does not verify nor an old request #1 may affect the client that already
+ * has a Security Context with the server.
+ */
+static void
+t_b_2_established(const char *s_extra, int first_writes) {
+  uint8_t token_id = 1;
+  int contexts;
+  int i;
+
+  if (!t_b_2_start(s_extra))
+    goto fail;
+  CU_ASSERT(t_b_2_get(token_id++, first_writes));
+  CU_ASSERT(t_b_2_get(token_id++, 1));
+  contexts = t_b_2_contexts();
+  FailIf_CU_ASSERT_PTR_NOT_NULL(t_b_2.endpoint->sessions);
+
+  /* Step 2, not verified */
+  for (i = 0; i < 3; i++) {
+    t_b_2_receive(t_b_2.endpoint->sessions,
+                  t_b_2_bad_request, sizeof(t_b_2_bad_request));
+  }
+  CU_ASSERT(t_b_2_contexts() == contexts);
+  CU_ASSERT(t_b_2_get(token_id++, 1));
+
+  /* Step 2, verified, but there is not going to be a step 4 */
+  for (i = 0; i < 3; i++) {
+    /* With the same message ID it would be a retransmission */
+    t_b_2.request_1[3]++;
+    t_b_2_receive(t_b_2.endpoint->sessions,
+                  t_b_2.request_1, t_b_2.request_1_len);
+  }
+  CU_ASSERT(t_b_2_contexts() <= contexts + 1);
+  CU_ASSERT(t_b_2_get(token_id++, 1));
+
+  /* The client restarts, which the server has to follow */
+  for (i = 0; i < 2; i++) {
+    if (!t_b_2_start_client())
+      goto fail;
+    CU_ASSERT(t_b_2_get(token_id++, first_writes));
+    CU_ASSERT(t_b_2_get(token_id++, 1));
+    CU_ASSERT(t_b_2_get(token_id++, 1));
+  }
+
+fail:
+  t_b_2_stop();
+}
+
+static void
+t_oscore_b_2_established(void) {
+  /* rfc8613_b_1_2 is true by default, which adds the round trip for Echo */
+  t_b_2_established("rfc8613_b_2,bool,true\n", 3);
+  t_b_2_established("rfc8613_b_2,bool,true\nrfc8613_b_1_2,bool,false\n", 2);
+}
+
+/*
+ * RFC8613 Appendix B.2 step 2 and step 4 at the server. The ID Context of
+ * request #2 has to start with the R2 that was sent, else it is not known to
+ * be a response to it.
+ */
+static void
+t_oscore_b_2_server(void) {
+  static const uint8_t other_id[16] = { 0 };
+  coap_session_t *s_session;
+  coap_bin_const_t *id_context;
+  uint64_t r2;
+
+  if (!t_b_2_start("rfc8613_b_2,bool,true\nrfc8613_b_1_2,bool,false\n"))
+    goto fail;
+
+  /* Step 2, not verified: no new Security Context */
+  t_b_2.corrupt = 1;
+  CU_ASSERT(!t_b_2_get(1, 1));
+  CU_ASSERT(t_b_2.client_writes == 1);
+  CU_ASSERT(t_b_2_contexts() == 1);
+  s_session = t_b_2.endpoint->sessions;
+  FailIf_CU_ASSERT_PTR_NOT_NULL(s_session);
+  CU_ASSERT(s_session->oscore_r2 == 0);
+
+  /* Step 4, not verified: ID Context is still R2 || ID1 */
+  t_b_2.corrupt = 2;
+  CU_ASSERT(!t_b_2_get(2, 2));
+  CU_ASSERT(t_b_2.client_writes == 2);
+  CU_ASSERT(t_b_2_contexts() == 2);
+  r2 = s_session->oscore_r2;
+  CU_ASSERT(r2 != 0);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(s_session->recipient_ctx);
+  id_context = s_session->recipient_ctx->osc_ctx->id_context;
+  FailIf_CU_ASSERT_PTR_NOT_NULL(id_context);
+  CU_ASSERT(id_context->length == 16);
+  CU_ASSERT(memcmp(id_context->s, &r2, sizeof(r2)) == 0);
+  CU_ASSERT(!coap_binary_equal(id_context,
+                               t_b_2.c_session->recipient_ctx->osc_ctx->id_context));
+
+  /* Step 4, with the same R2 || R3 */
+  t_b_2.corrupt = 0;
+  CU_ASSERT(t_b_2_get(3, 1));
+
+  /* An ID Context that does not start with R2: another R2 has to be sent */
+  id_context = coap_new_bin_const(other_id, sizeof(other_id));
+  FailIf_CU_ASSERT_PTR_NOT_NULL(id_context);
+  oscore_update_ctx(t_b_2.c_session->recipient_ctx->osc_ctx, id_context);
+  t_b_2.c_session->b_2_step = COAP_OSCORE_B_2_STEP_1;
+  CU_ASSERT(t_b_2_get(4, 2));
+
+fail:
+  t_b_2_stop();
+}
+
+/*
+ * RFC8613 Appendix B.2 step 3 at the client. A response that does not verify
+ * must not change the ID Context.
+ */
+static void
+t_oscore_b_2_client(void) {
+  coap_bin_const_t *id_context;
+  coap_bin_const_t *id_1 = NULL;
+
+  if (!t_b_2_start("rfc8613_b_2,bool,true\n"))
+    goto fail;
+
+  /* The server does not get to see this request */
+  t_b_2_send_get(t_b_2.c_session, 1);
+  id_context = t_b_2.c_session->recipient_ctx->osc_ctx->id_context;
+  id_1 = coap_new_bin_const(id_context->s, id_context->length);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(id_1);
+  t_b_2_receive(t_b_2.c_session,
+                t_b_2_bad_response, sizeof(t_b_2_bad_response));
+  CU_ASSERT(t_echo_content == 0);
+  CU_ASSERT(coap_binary_equal(t_b_2.c_session->recipient_ctx->osc_ctx->id_context,
+                              id_1));
+  CU_ASSERT(t_b_2.c_session->b_2_step == COAP_OSCORE_B_2_STEP_1);
+
+fail:
+  coap_delete_bin_const(id_1);
+  t_b_2_stop();
+}
+
+/*
+ * With a round trip that takes longer than the ACK timeout, the server gets
+ * request #1 again. The R2 that is already on its way has to stay valid.
+ */
+static void
+t_oscore_b_2_retransmit(void) {
+  if (!t_b_2_start("rfc8613_b_2,bool,true\n"))
+    goto fail;
+  t_b_2.twice = 1;
+  CU_ASSERT(t_b_2_get(1, 3));
+  CU_ASSERT(t_b_2_contexts() == 2);
+  CU_ASSERT(t_b_2_get(2, 1));
+
+fail:
+  t_b_2_stop();
+}
+
+static coap_oscore_conf_t *
+t_b_2_find_handler(const coap_session_t *session COAP_UNUSED,
+                   const coap_bin_const_t *rcpkey_id COAP_UNUSED,
+                   const coap_bin_const_t *ctxkey_id) {
+  return ctxkey_id ? NULL : t_b_2_conf("01", "", "rfc8613_b_2,bool,true\n");
+}
+
+/*
+ * The application provides the Security Context of the server, which is then
+ * the one of the session when response #1 is sent.
+ */
+static void
+t_oscore_b_2_find_handler(void) {
+  if (!t_b_2_start("rfc8613_b_2,bool,true\n"))
+    goto fail;
+  oscore_free_contexts(t_b_2.s_ctx);
+  coap_oscore_register_external_handlers(t_b_2.s_ctx, t_b_2_find_handler, NULL);
+  CU_ASSERT(t_b_2_get(1, 3));
+  CU_ASSERT(t_b_2_get(2, 1));
+
+fail:
+  t_b_2_stop();
+}
+
+/*
+ * Another client can turn up at the same address. The Security Context of the
+ * first client has to stay, as that client may come back from elsewhere. But
+ * old requests #1 of the two, whatever the order, may only leave one behind.
+ */
+static void
+t_oscore_b_2_two_clients(void) {
+  const coap_bin_const_t kid_1 = { 0, NULL };
+  uint8_t request_1[COAP_DEFAULT_MTU];
+  size_t request_1_len;
+  coap_bin_const_t *id_context;
+  coap_bin_const_t *id_1 = NULL;
+  oscore_recipient_ctx_t *rcp_ctx;
+  int contexts;
+  int i;
+
+  if (!t_b_2_start("recipient_id,hex,\"02\"\nrfc8613_b_2,bool,true\n"))
+    goto fail;
+  CU_ASSERT(t_b_2_get(1, 3));
+  id_context = t_b_2.c_session->recipient_ctx->osc_ctx->id_context;
+  id_1 = coap_new_bin_const(id_context->s, id_context->length);
+  FailIf_CU_ASSERT_PTR_NOT_NULL(id_1);
+  request_1_len = t_b_2.request_1_len;
+  memcpy(request_1, t_b_2.request_1, request_1_len);
+
+  t_b_2.client_id = "02";
+  if (!t_b_2_start_client())
+    goto fail;
+  CU_ASSERT(t_b_2_get(2, 3));
+  CU_ASSERT(t_b_2_get(3, 1));
+  CU_ASSERT(oscore_find_context_in_ram(t_b_2.s_ctx, kid_1, id_1, NULL,
+                                       &rcp_ctx) != NULL);
+
+  contexts = t_b_2_contexts();
+  for (i = 0; i < 3; i++) {
+    /* With the same message ID it would be a retransmission */
+    request_1[3]++;
+    t_b_2_receive(t_b_2.endpoint->sessions, request_1, request_1_len);
+    t_b_2.request_1[3]++;
+    t_b_2_receive(t_b_2.endpoint->sessions,
+                  t_b_2.request_1, t_b_2.request_1_len);
+  }
+  CU_ASSERT(t_b_2_contexts() == contexts + 1);
+  CU_ASSERT(t_b_2_get(4, 1));
+
+fail:
+  coap_delete_bin_const(id_1);
+  t_b_2_stop();
+}
+
+/*
+ * A request of the server that is still outstanding when the client restarts
+ * is the last user of the Security Context that has been replaced.
+ */
+static void
+t_oscore_b_2_server_request(void) {
+  coap_session_t *s_session;
+
+  if (!t_b_2_start("rfc8613_b_2,bool,true\n"))
+    goto fail;
+  CU_ASSERT(t_b_2_get(2, 3));
+  s_session = t_b_2.endpoint->sessions;
+  FailIf_CU_ASSERT_PTR_NOT_NULL(s_session);
+  t_b_2_send_get(s_session, 1);
+  if (!t_b_2_start_client())
+    goto fail;
+  CU_ASSERT(t_b_2_get(3, 3));
+
+  /* Step 2, for which there is not going to be a step 4 */
+  t_b_2_receive(s_session, t_b_2.request_1, t_b_2.request_1_len);
+  CU_ASSERT(s_session->b_2_step == COAP_OSCORE_B_2_STEP_2);
+  CU_ASSERT_PTR_NOT_NULL(s_session->associations);
+  t_b_2_receive(s_session, t_b_2_bad_response, sizeof(t_b_2_bad_response));
+  CU_ASSERT(s_session->b_2_step == COAP_OSCORE_B_2_STEP_2);
+  CU_ASSERT_PTR_NULL(s_session->associations);
+  CU_ASSERT(t_b_2_get(4, 1));
+
+fail:
+  t_b_2_stop();
+}
+
+/*
+ * A response cannot be the one of step 2 if there is no ID Context, as in the
+ * session with a client that does not use Appendix B.2.
+ */
+static void
+t_oscore_b_2_no_id_context(void) {
+  uint8_t request_1[COAP_DEFAULT_MTU];
+  size_t request_1_len;
+  coap_session_t *s_session = NULL;
+  coap_session_t *session;
+  coap_session_t *tmp;
+  int i;
+
+  if (!t_b_2_start("rfc8613_b_2,bool,true\n"))
+    goto fail;
+  CU_ASSERT(t_b_2_get(2, 3));
+  request_1_len = t_b_2.request_1_len;
+  memcpy(request_1, t_b_2.request_1, request_1_len);
+
+  /* Without Appendix B.2, and from another port */
+  coap_free_context(t_b_2.c_ctx);
+  t_b_2.c_ctx = NULL;
+  t_b_2.c_session = NULL;
+  t_b_2.client_extra = "";
+  if (!t_b_2_start_client())
+    goto fail;
+  CU_ASSERT(t_b_2_get(3, 2));
+  SESSIONS_ITER(t_b_2.endpoint->sessions, session, tmp) {
+    if (session->recipient_ctx && !session->recipient_ctx->osc_ctx->id_context)
+      s_session = session;
+  }
+  FailIf_CU_ASSERT_PTR_NOT_NULL(s_session);
+
+  /* Step 2, not verified and then verified, each followed by a response */
+  for (i = 0; i < 2; i++) {
+    t_b_2_send_get(s_session, 1);
+    if (i == 0)
+      t_b_2_receive(s_session, t_b_2_bad_request, sizeof(t_b_2_bad_request));
+    else
+      t_b_2_receive(s_session, request_1, request_1_len);
+    CU_ASSERT_PTR_NOT_NULL(s_session->associations);
+    t_b_2_receive(s_session, t_b_2_bad_response, sizeof(t_b_2_bad_response));
+    CU_ASSERT_PTR_NULL(s_session->associations);
+    CU_ASSERT_PTR_NULL(s_session->recipient_ctx->osc_ctx->id_context);
+  }
+
+fail:
+  t_b_2_stop();
+}
 #endif /* COAP_CLIENT_SUPPORT */
 
 /*
@@ -4140,6 +4647,14 @@ t_init_oscore_tests(void) {
     OSCORE_TEST(t_oscore_no_random_echo);
     OSCORE_TEST(t_oscore_no_random_r2);
     OSCORE_TEST(t_oscore_no_random_r3);
+    OSCORE_TEST(t_oscore_b_2_established);
+    OSCORE_TEST(t_oscore_b_2_server);
+    OSCORE_TEST(t_oscore_b_2_client);
+    OSCORE_TEST(t_oscore_b_2_retransmit);
+    OSCORE_TEST(t_oscore_b_2_find_handler);
+    OSCORE_TEST(t_oscore_b_2_two_clients);
+    OSCORE_TEST(t_oscore_b_2_server_request);
+    OSCORE_TEST(t_oscore_b_2_no_id_context);
 #endif /* COAP_CLIENT_SUPPORT */
   }
 
