@@ -914,9 +914,9 @@ coap_add_option_internal(coap_pdu_t *pdu, coap_option_num_t number, size_t len,
     coap_opt_iterator_t opt_iter;
 
     if (coap_check_option(pdu, COAP_OPTION_HOP_LIMIT, &opt_iter) == NULL) {
-      size_t hop_limit = COAP_OPTION_HOP_LIMIT;
+      uint8_t hop_limit = COAP_DEFAULT_HOP_LIMIT;
 
-      coap_insert_option(pdu, COAP_OPTION_HOP_LIMIT, 1, (uint8_t *)&hop_limit);
+      coap_insert_option(pdu, COAP_OPTION_HOP_LIMIT, 1, &hop_limit);
     }
   }
 

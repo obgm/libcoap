@@ -2312,9 +2312,9 @@ prepend_508_ip(coap_session_t *session, coap_pdu_t *pdu) {
            * a proxy loop path, it will always decrement hop limit in code
            * above and hence timeout / drop the response as appropriate
            */
-          hop_limit = 255;
-          coap_insert_option(pdu, COAP_OPTION_HOP_LIMIT, 1,
-                             (uint8_t *)&hop_limit);
+          uint8_t max_hop_limit = 255;
+
+          coap_insert_option(pdu, COAP_OPTION_HOP_LIMIT, 1, &max_hop_limit);
           coap_add_data(pdu, len, (uint8_t *)cp);
         } else {
           /* prepend with space separator, leaving hop limit "as is" */
