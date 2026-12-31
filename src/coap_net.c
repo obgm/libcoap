@@ -5455,25 +5455,34 @@ handle_response(coap_context_t *context, coap_session_t *session,
       /* Need to resend request in max_age seconds */
       size_t max_age = 60;
       coap_queue_t *node = coap_new_node();
-
-      if (!node) {
-        coap_log_debug("retransmit delay: insufficient memory\n");
-        return;
-      }
+      coap_mid_t old_mid = sent->mid;
 
       option = coap_check_option(rcvd, COAP_OPTION_MAXAGE, &opt_iter);
       if (option)
         max_age = coap_decode_var_bytes(coap_opt_value(option),
                                         coap_opt_length(option));
 
-      coap_pdu_reference_lkd(sent);
+      if (!node) {
+        coap_log_warn("retransmit delay: insufficient memory\n");
+        goto report_retry_response;
+      }
+      if (max_age > UINT_MAX / COAP_TICKS_PER_SECOND ||
+          !coap_update_option(sent, COAP_OPTION_RTAG,
+                              coap_encode_var_safe(buf, sizeof(buf),
+                                                   ++session->tx_rtag),
+                              buf)) {
+        coap_log_warn("retransmit delay: cannot prepare request\n");
+        coap_free_node(node);
+        goto report_retry_response;
+      }
       sent->mid = coap_new_message_id_lkd(session);
-      coap_update_option(sent,
-                         COAP_OPTION_RTAG,
-                         coap_encode_var_safe(buf, sizeof(buf),
-                                              ++session->tx_rtag),
-                         buf);
-      coap_pdu_encode_header(sent, session->proto);
+      if (!coap_pdu_encode_header(sent, session->proto)) {
+        coap_log_warn("retransmit delay: cannot encode request\n");
+        sent->mid = old_mid;
+        coap_free_node(node);
+        goto report_retry_response;
+      }
+      coap_pdu_reference_lkd(sent);
       node->id = sent->mid;
       node->pdu = sent;
       coap_log_debug("   %s: mid=0x%04x: re-request delayed for %u secs\n",
@@ -5483,7 +5492,14 @@ handle_response(coap_context_t *context, coap_session_t *session,
       node->timeout = (unsigned int)max_age * COAP_TICKS_PER_SECOND;
       /* Use this to delay transmission */
       coap_wait_ack(session->context, session, node);
+      if (rcvd->type == COAP_MESSAGE_CON) {
+        coap_send_ack_lkd(session, rcvd);
+        session->last_con_handler_res = COAP_RESPONSE_OK;
+      }
+      return;
     }
+report_retry_response:
+    coap_call_response_handler(session, sent, rcvd, NULL);
     return;
   }
 
@@ -6080,10 +6096,6 @@ coap_dispatch_pdu(coap_context_t *context, coap_session_t *session,
     break;
 
   case COAP_MESSAGE_CON:
-    /* In a lossy context, the ACK of a separate response may have
-     * been lost, so we need to stop retransmitting requests with the
-     * same token. Matching on token potentially containing ext length bytes.
-     */
     /* find message token in sendqueue to stop retransmission */
     if (pdu->code != 0)
       coap_remove_from_queue_token(&context->sendqueue, session, &pdu->actual_token, &sent);
