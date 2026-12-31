@@ -1887,6 +1887,10 @@ pdu_408_build(coap_session_t *session, coap_lg_srcv_t *lg_srcv) {
                            coap_encode_var_safe(buf, sizeof(buf),
                                                 COAP_MEDIATYPE_APPLICATION_MB_CBOR_SEQ),
                            buf);
+  if (!coap_pdu_check_resize(pdu, pdu->used_size + 1)) {
+    coap_delete_pdu_lkd(pdu);
+    return NULL;
+  }
   pdu->token[pdu->used_size++] = COAP_PAYLOAD_START;
   pdu->data = pdu->token + pdu->used_size;
   return pdu;
