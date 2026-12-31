@@ -2931,8 +2931,31 @@ coap_block_delete_lg_xmit(coap_session_t *session,
     return;
   }
 
+#if COAP_CLIENT_SUPPORT
+  /*
+   * The lg_xmit is about to be freed. Clear any pdu->lg_xmit pointer that
+   * still references it (e.g. lg_crcv->sent_pdu->lg_xmit set up in
+   * coap_block_new_lg_crcv() / coap_add_data_large_internal()), otherwise
+   * the pointer dangles and later code (e.g. coap_cancel_observe_lkd()
+   * writing lg_xmit->b.b1.state_token) does a use-after-free. The
+   * response-completion path does this fixup inline (lg_xmit_finished),
+   * but the timeout paths (coap_block_check_lg_xmit_timeouts() /
+   * coap_block_check_q_block1_xmit()) delete without any fixup.
+   */
+  {
+    coap_lg_crcv_t *lg_crcv;
+
+    LL_FOREACH(session->lg_crcv, lg_crcv) {
+      if (lg_crcv->sent_pdu && lg_crcv->sent_pdu->lg_xmit == lg_xmit)
+        lg_crcv->sent_pdu->lg_xmit = NULL;
+    }
+  }
+#endif /* COAP_CLIENT_SUPPORT */
+  if (lg_xmit->sent_pdu && lg_xmit->sent_pdu->lg_xmit == lg_xmit)
+    lg_xmit->sent_pdu->lg_xmit = NULL;
+
   coap_block_release_lg_xmit_data(session, lg_xmit->data_info);
-  if (COAP_PDU_IS_REQUEST(lg_xmit->sent_pdu))
+  if (lg_xmit->sent_pdu && COAP_PDU_IS_REQUEST(lg_xmit->sent_pdu))
     coap_delete_binary(lg_xmit->b.b1.app_token);
   else
     coap_delete_string(lg_xmit->b.b2.query);
