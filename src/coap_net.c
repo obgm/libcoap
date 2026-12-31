@@ -5384,6 +5384,29 @@ coap_remember_retry_response(coap_session_t *session, coap_mid_t mid) {
   return 1;
 }
 
+static coap_lg_crcv_t *
+coap_find_response_lg_crcv(coap_session_t *session, coap_pdu_t *pdu) {
+  coap_lg_crcv_t *lg_crcv;
+
+  /* Application tokens may coincide with another request's pseudo-token base. */
+  LL_FOREACH(session->lg_crcv, lg_crcv) {
+    if (coap_binary_equal(&pdu->actual_token, lg_crcv->app_token) &&
+        coap_address_equals(&lg_crcv->upstream, &session->addr_info.remote))
+      return lg_crcv;
+  }
+  lg_crcv = coap_find_lg_crcv(session, pdu);
+  if (lg_crcv && !coap_binary_equal(&pdu->actual_token, lg_crcv->app_token)) {
+    uint8_t token[8];
+    uint64_t value = STATE_TOKEN_FULL(lg_crcv->state_token, lg_crcv->retry_counter);
+    size_t token_len = coap_encode_var_safe8(token, sizeof(token), value);
+
+    if (token_len != pdu->actual_token.length ||
+        memcmp(token, pdu->actual_token.s, token_len) != 0)
+      return NULL;
+  }
+  return lg_crcv;
+}
+
 static void
 handle_response(coap_context_t *context, coap_session_t *session,
                 coap_pdu_t *sent, coap_pdu_t *rcvd) {
@@ -5482,8 +5505,12 @@ handle_response(coap_context_t *context, coap_session_t *session,
       rcvd->code == COAP_RESPONSE_CODE(503)) {
     /* Informative multicast observe response.  Not a server struggle. */
   } else if (rcvd->code == COAP_RESPONSE_CODE(503) || rcvd->code == COAP_RESPONSE_CODE(429)) {
-    if (!sent && session->lg_crcv)
-      sent = session->lg_crcv->sent_pdu;
+    if (!sent) {
+      coap_lg_crcv_t *lg_crcv = coap_find_response_lg_crcv(session, rcvd);
+
+      if (lg_crcv)
+        sent = lg_crcv->sent_pdu;
+    }
 
     if (sent) {
       /* sent is not active, so safe to reuse */
@@ -5990,17 +6017,7 @@ coap_dispatch_pdu(coap_context_t *context, coap_session_t *session,
          * the first separate response.
          * See if there already is a lg_crcv set up.
          */
-        coap_lg_crcv_t *lg_crcv;
-        uint64_t token_match =
-            STATE_TOKEN_BASE(coap_decode_var_bytes8(sent->pdu->actual_token.s,
-                                                    sent->pdu->actual_token.length));
-
-        LL_FOREACH(session->lg_crcv, lg_crcv) {
-          if (token_match == STATE_TOKEN_BASE(lg_crcv->state_token) ||
-              coap_binary_equal(&sent->pdu->actual_token, lg_crcv->app_token)) {
-            break;
-          }
-        }
+        coap_lg_crcv_t *lg_crcv = coap_find_response_lg_crcv(session, sent->pdu);
         if (!lg_crcv) {
           /*
            * Need to set up a lg_crcv as it was not set up in coap_send()
