@@ -1188,6 +1188,8 @@ coap_add_data_large_internal(coap_session_t *session,
     lg_xmit->data_info->release_func = release_func;
     lg_xmit->data_info->app_ptr = app_ptr;
     pdu->lg_xmit = lg_xmit;
+    /* Reference PDU to use as a basis for all the subsequent blocks */
+    lg_xmit->sent_pdu = coap_pdu_reference_lkd(pdu);
     coap_ticks(&lg_xmit->last_obs);
     coap_ticks(&lg_xmit->last_sent);
     if (COAP_PDU_IS_REQUEST(pdu)) {
@@ -1271,9 +1273,6 @@ coap_add_data_large_internal(coap_session_t *session,
                        coap_encode_var_safe(buf, sizeof(buf),
                                             (block.num << 4) | (block.m << 3) | block.aszx),
                        buf);
-
-    /* Reference PDU to use as a basis for all the subsequent blocks */
-    lg_xmit->sent_pdu = coap_pdu_reference_lkd(pdu);
 
     /* Check we still have space after adding in some options */
     token_options = pdu->data ? (size_t)(pdu->data - pdu->token) : pdu->used_size;
@@ -1394,6 +1393,8 @@ add_data:
 
 fail:
   if (lg_xmit) {
+    if (pdu->lg_xmit == lg_xmit)
+      pdu->lg_xmit = NULL;
     coap_block_delete_lg_xmit(session, lg_xmit);
   } else if (release_func) {
     coap_lock_callback(release_func(session, app_ptr));
@@ -2961,11 +2962,13 @@ coap_block_delete_lg_xmit(coap_session_t *session,
     lg_xmit->sent_pdu->lg_xmit = NULL;
 
   coap_block_release_lg_xmit_data(session, lg_xmit->data_info);
-  if (lg_xmit->sent_pdu && COAP_PDU_IS_REQUEST(lg_xmit->sent_pdu))
-    coap_delete_binary(lg_xmit->b.b1.app_token);
-  else
-    coap_delete_string(lg_xmit->b.b2.query);
-  coap_delete_pdu_lkd(lg_xmit->sent_pdu);
+  if (lg_xmit->sent_pdu) {
+    if (COAP_PDU_IS_REQUEST(lg_xmit->sent_pdu))
+      coap_delete_binary(lg_xmit->b.b1.app_token);
+    else
+      coap_delete_string(lg_xmit->b.b2.query);
+    coap_delete_pdu_lkd(lg_xmit->sent_pdu);
+  }
 
   coap_log_debug("** %s: lg_xmit %p released\n",
                  coap_session_str(session), (void *)lg_xmit);
@@ -3359,14 +3362,6 @@ blocks_delete_entry(coap_rblock_t *rec_blocks, uint32_t block_num) {
         rec_blocks->range[i].begin++;
       } else if (block_num == rec_blocks->range[i].end) {
         rec_blocks->range[i].end--;
-        if (rec_blocks->range[i].begin == rec_blocks->range[i].end) {
-          /* Need to delete this range */
-          rec_blocks->used--;
-          if (i == rec_blocks->used)
-            break;
-          memmove(&rec_blocks->range[i], &rec_blocks->range[i+1],
-                  sizeof(rec_blocks->range[i]) * (rec_blocks->used - i));
-        }
       } else {
         /* Need to split the range */
         if (rec_blocks->used == COAP_RBLOCK_CNT)
