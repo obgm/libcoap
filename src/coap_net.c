@@ -4348,7 +4348,10 @@ hnd_get_wellknown_lkd(coap_resource_t *resource,
                                                    COAP_MEDIATYPE_APPLICATION_LINK_FORMAT), buf)) {
         goto error;
       }
-      if (response->used_size + len + 1 > response->max_size) {
+      if (response->used_size >= response->max_size) {
+        coap_log_debug(".well-known/core: no room for data\n");
+        len = 0;
+      } else if (response->used_size + len + 1 > response->max_size) {
         /*
          * Data does not fit into a packet and no libcoap block support
          * +1 for end of options marker
