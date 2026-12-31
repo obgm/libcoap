@@ -1398,6 +1398,8 @@ coap_send_rst(coap_session_t *session, const coap_pdu_t *request) {
 
 coap_mid_t
 coap_send_rst_lkd(coap_session_t *session, const coap_pdu_t *request) {
+  if (!request)
+    return COAP_INVALID_MID;
   if (request->type == COAP_MESSAGE_CON || request->type == COAP_MESSAGE_NON)
     return coap_send_message_type_lkd(session, request, COAP_MESSAGE_RST);
   return COAP_INVALID_MID;
@@ -4252,21 +4254,23 @@ coap_new_error_response(const coap_pdu_t *request, coap_pdu_code_t code,
 #else
       buf[0] = '\000';
 #endif
-      /* copy all reported options into diagnostic message */
-      for (i = COAP_OPT_FILTER_SHORT - 1; i >= 0; i--) {
-        if (opts->mask & (1 << (COAP_OPT_FILTER_LONG + i))) {
-          len = strlen(buf);
-          snprintf(&buf[len], sizeof(buf) - len, "%s%d", first ? " " : ",",
-                   opts->short_opts[i]);
-          first = 0;
+      if (opts) {
+        /* copy all reported options into diagnostic message */
+        for (i = COAP_OPT_FILTER_SHORT - 1; i >= 0; i--) {
+          if (opts->mask & (1 << (COAP_OPT_FILTER_LONG + i))) {
+            len = strlen(buf);
+            snprintf(&buf[len], sizeof(buf) - len, "%s%d", first ? " " : ",",
+                     opts->short_opts[i]);
+            first = 0;
+          }
         }
-      }
-      for (i = COAP_OPT_FILTER_LONG - 1; i >= 0; i--) {
-        if (opts->mask & (1 << i)) {
-          len = strlen(buf);
-          snprintf(&buf[len], sizeof(buf) - len, "%s%d", first ? " " : ",",
-                   opts->long_opts[i]);
-          first = 0;
+        for (i = COAP_OPT_FILTER_LONG - 1; i >= 0; i--) {
+          if (opts->mask & (1 << i)) {
+            len = strlen(buf);
+            snprintf(&buf[len], sizeof(buf) - len, "%s%d", first ? " " : ",",
+                     opts->long_opts[i]);
+            first = 0;
+          }
         }
       }
       coap_add_data(response, (size_t)strlen(buf), (const uint8_t *)buf);
