@@ -2092,6 +2092,77 @@ t_session_ws_empty_ping(void) {
 done:
   coap_delete_pdu(pong);
 }
+
+/* A zero-length binary frame must not leave coap_ws_read() stuck waiting
+ * for payload bytes on subsequent frames */
+static void
+t_session_ws_empty_frame(void) {
+  static const uint8_t server_empty[] = { 0x82, 0x00 };
+  static const uint8_t server_ping[] = { 0x82, 0x02, 0x00, COAP_SIGNALING_CODE_PING };
+  static const uint8_t client_empty[] = { 0x82, 0x80, 0x11, 0x22, 0x33, 0x44 };
+  static const uint8_t client_ping[] = {
+    0x82, 0x82, 0x11, 0x22, 0x33, 0x44,
+    0x11 ^ 0x00, 0x22 ^ COAP_SIGNALING_CODE_PING
+  };
+  static const uint8_t expected[] = { 0x00, COAP_SIGNALING_CODE_PING };
+  coap_session_t *ws_session;
+  uint8_t buf[16];
+  ssize_t ret;
+
+  ws_session = coap_malloc_type(COAP_SESSION, sizeof(coap_session_t));
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(ws_session);
+  memset(ws_session, 0, sizeof(coap_session_t));
+  ws_session->context = ctx;
+  ws_session->proto = COAP_PROTO_WS;
+  ws_session->type = COAP_SESSION_TYPE_CLIENT;
+  ws_session->sock.lfunc[COAP_LAYER_WS].l_read = t_ws_split_read;
+  ws_session->ws = coap_malloc_type(COAP_STRING, sizeof(coap_ws_state_t));
+  if (!ws_session->ws) {
+    CU_FAIL("cannot allocate WebSocket state");
+    coap_free_type(COAP_SESSION, ws_session);
+    return;
+  }
+  memset(ws_session->ws, 0, sizeof(coap_ws_state_t));
+  ws_session->ws->state = COAP_SESSION_TYPE_CLIENT;
+  ws_session->ws->up = 1;
+
+  /* Client receives a zero-length frame, then a Ping */
+  t_ws_rd_src = server_empty;
+  t_ws_rd_avail = sizeof(server_empty);
+  ret = coap_ws_read(ws_session, buf, sizeof(buf));
+  CU_ASSERT_EQUAL(ret, 0);
+  CU_ASSERT_EQUAL(ws_session->ws->all_hdr_in, 0);
+
+  t_ws_rd_src = server_ping;
+  t_ws_rd_avail = sizeof(server_ping);
+  ret = coap_ws_read(ws_session, buf, sizeof(buf));
+  CU_ASSERT_EQUAL(ret, (ssize_t)sizeof(expected));
+  if (ret == (ssize_t)sizeof(expected))
+    CU_ASSERT(memcmp(buf, expected, sizeof(expected)) == 0);
+
+  /* Server receives a masked zero-length frame, then a masked Ping */
+  memset(ws_session->ws, 0, sizeof(coap_ws_state_t));
+  ws_session->type = COAP_SESSION_TYPE_SERVER;
+  ws_session->ws->state = COAP_SESSION_TYPE_SERVER;
+  ws_session->ws->up = 1;
+
+  t_ws_rd_src = client_empty;
+  t_ws_rd_avail = sizeof(client_empty);
+  ret = coap_ws_read(ws_session, buf, sizeof(buf));
+  CU_ASSERT_EQUAL(ret, 0);
+  CU_ASSERT_EQUAL(ws_session->ws->all_hdr_in, 0);
+
+  t_ws_rd_src = client_ping;
+  t_ws_rd_avail = sizeof(client_ping);
+  ret = coap_ws_read(ws_session, buf, sizeof(buf));
+  CU_ASSERT_EQUAL(ret, (ssize_t)sizeof(expected));
+  if (ret == (ssize_t)sizeof(expected))
+    CU_ASSERT(memcmp(buf, expected, sizeof(expected)) == 0);
+
+  coap_free_type(COAP_STRING, ws_session->ws->rd_data);
+  coap_free_type(COAP_STRING, ws_session->ws);
+  coap_free_type(COAP_SESSION, ws_session);
+}
 #endif /* COAP_WS_SUPPORT */
 
 #if COAP_SERVER_SUPPORT && COAP_WITH_OBSERVE_PERSIST && (defined(_WIN32) || defined(HAVE_UNISTD_H))
@@ -2292,6 +2363,7 @@ t_init_session_tests(void) {
   SESSION_TEST(suite, t_session_ws_csm_limit);
   SESSION_TEST(suite, t_session_ws_split_frame);
   SESSION_TEST(suite, t_session_ws_empty_ping);
+  SESSION_TEST(suite, t_session_ws_empty_frame);
 #endif /* COAP_WS_SUPPORT */
 
   return suite;
