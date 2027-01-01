@@ -5,7 +5,7 @@
 # configure.ac, CMakeLists.txt and cmake_coap_config.h.in.
 # It also checks the definitions are in alphabetical order.
 #
-# Copyright (C) 2026 Jon Shallow <supjps-libcoap@jpshallow.com>
+# Copyright (C) 2026-2027 Jon Shallow <supjps-libcoap@jpshallow.com>
 #
 # SPDX-License-Identifier: BSD-2-Clause
 #

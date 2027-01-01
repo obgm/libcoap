@@ -1,7 +1,7 @@
 /*
  * coap_openhitls.c -- openHiTLS Datagram Transport Layer Support for libcoap
  *
- * Copyright (C) 2026 openHiTLS Project.
+ * Copyright (C) 2026-2027 openHiTLS Project.
  *
  * SPDX-License-Identifier: BSD-2-Clause
  *

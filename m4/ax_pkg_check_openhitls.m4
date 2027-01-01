@@ -10,7 +10,7 @@
 #
 # LICENSE
 #
-#   Copyright (c) 2026 openHiTLS Project
+#   Copyright (c) 2026-2027 openHiTLS Project
 #
 #   Copying and distribution of this file, with or without modification, are
 #   permitted in any medium without royalty provided the copyright notice
