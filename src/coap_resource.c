@@ -1108,6 +1108,9 @@ coap_add_observer(coap_resource_t *resource,
           ret += oscore_cbor_put_nil(&info_buf, &info_len);
         }
       } else {
+        /* aad, partial_iv and nonce are all absent, but the array header
+           above still announces 5 items, so all three have to be written */
+        ret += oscore_cbor_put_nil(&info_buf, &info_len);
         ret += oscore_cbor_put_nil(&info_buf, &info_len);
         ret += oscore_cbor_put_nil(&info_buf, &info_len);
       }
