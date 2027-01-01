@@ -104,6 +104,14 @@ typedef enum coap_ext_token_check_t {
 #define COAP_DOING_FIRST_MAX_QUEUE 4
 #endif /* COAP_DOING_FIRST_MAX_QUEUE */
 
+#if COAP_CLIENT_SUPPORT
+typedef struct coap_retry_response_t {
+  struct coap_retry_response_t *next;
+  coap_tick_t expires;
+  coap_mid_t mid;
+} coap_retry_response_t;
+#endif /* COAP_CLIENT_SUPPORT */
+
 /**
  * Abstraction of virtual session that can be attached to coap_context_t
  * (client) or coap_endpoint_t (server).
@@ -279,6 +287,7 @@ struct coap_session_t {
   uint8_t retry_count;           /**< Number of retries trying to re-connect */
   coap_tick_t doing_first_timeout; /**< If doing_first, when to timeout */
   coap_pdu_t *doing_first_pdu;    /**< If doing fist, PDU to retry sending */
+  coap_retry_response_t *retry_responses; /**< Recently handled retry response MIDs */
 #endif /* COAP_CLIENT_SUPPORT */
   uint8_t no_path_abbrev;         /**< Set is remote does not support Uri-Path-Abbrev */
   coap_mid_t remote_test_mid;     /**< mid used for checking remote
