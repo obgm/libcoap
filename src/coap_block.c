@@ -3754,6 +3754,25 @@ coap_handle_request_put_block(coap_context_t *context,
     goto free_lg_srcv;
   }
 
+  if (block.num == 0 && !rtag_opt && lg_srcv->rec_blocks.used &&
+      check_if_received_block(&lg_srcv->rec_blocks, 0)) {
+    /*
+     * A client that starts a new Block1 body at block 0 without a
+     * Request-Tag (RFC 9175) has restarted the transfer.  A retransmission of
+     * the same request is answered from the message cache before it gets
+     * here, so the blocks held so far belong to an abandoned body: drop them
+     * instead of splicing the two bodies together.
+     */
+    coap_log_debug("block: Restart at block 0, dropping %" PRIu32
+                   " stale range(s)\n", lg_srcv->rec_blocks.used);
+    memset(&lg_srcv->rec_blocks, 0, sizeof(lg_srcv->rec_blocks));
+    coap_delete_binary(lg_srcv->body_data);
+    lg_srcv->body_data = NULL;
+    lg_srcv->total_len = total;
+    lg_srcv->total_len_set = 0;
+    lg_srcv->no_more_seen = 0;
+  }
+
 #if COAP_Q_BLOCK_SUPPORT
   if (block_option == COAP_OPTION_Q_BLOCK1) {
     /* The body is passed on as total_len bytes, so the last block must end there */
