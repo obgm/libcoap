@@ -569,6 +569,16 @@ coap_ws_rd_http_header(coap_session_t *session) {
 }
 
 /*
+ * coap_ws_close() with a return code, for coap_ws_read().
+ *
+ * return  0 There is nothing more to do.
+ *        -1 Close could not be sent and the lower layers, which were still open,
+ *           have been closed. There will be no event for the end of the
+ *           connection, so the read has to fail to get the session disconnected.
+ */
+static int coap_ws_do_close(coap_session_t *session);
+
+/*
  * return >=0 Number of bytes processed.
  *         -1 Error (error in errno).
  */
@@ -645,8 +655,7 @@ coap_ws_read(coap_session_t *session, uint8_t *data, size_t datalen) {
         !(session->ws->rd_header[1] & WS_B1_MASK_BIT)) {
       /* Client has failed to mask the data */
       session->ws->close_reason = 1002;
-      coap_ws_close(session);
-      return 0;
+      return coap_ws_do_close(session);
     }
 
     bytes_size = session->ws->rd_header[1] & WS_B1_LEN_MASK;
@@ -669,14 +678,12 @@ coap_ws_read(coap_session_t *session, uint8_t *data, size_t datalen) {
     if (op_code != WS_OP_BINARY && op_code != WS_OP_CLOSE) {
       /* Remote has failed to use correct opcode */
       session->ws->close_reason = 1003;
-      coap_ws_close(session);
-      return 0;
+      return coap_ws_do_close(session);
     }
     if (op_code == WS_OP_CLOSE) {
       coap_log_debug("WS: Close received\n");
       session->ws->recv_close = 1;
-      coap_ws_close(session);
-      return 0;
+      return coap_ws_do_close(session);
     }
 
     session->ws->all_hdr_in = 1;
@@ -703,8 +710,7 @@ coap_ws_read(coap_session_t *session, uint8_t *data, size_t datalen) {
       session->ws->close_reason = 1009;
       session->ws->data_size = 0;
       session->ws->data_ofs = 0;
-      coap_ws_close(session);
-      return 0;
+      return coap_ws_do_close(session);
     }
     coap_log_debug("*  %s: Packet size %" PRIuS "\n", coap_session_str(session),
                    bytes_size);
@@ -733,7 +739,7 @@ coap_ws_read(coap_session_t *session, uint8_t *data, size_t datalen) {
                            session->ws->close_reason);
             session->ws->recv_close = 1;
             if (!session->ws->sent_close)
-              coap_ws_close(session);
+              return coap_ws_do_close(session);
             return 0;
           }
           return bytes_size;
@@ -896,12 +902,12 @@ coap_ws_establish(coap_session_t *session) {
   }
 }
 
-void
-coap_ws_close(coap_session_t *session) {
+static int
+coap_ws_do_close(coap_session_t *session) {
   if (!coap_netif_available(session) ||
       session->state == COAP_SESSION_STATE_NONE) {
     session->sock.lfunc[COAP_LAYER_WS].l_close(session);
-    return;
+    return 0;
   }
   if (session->ws && session->ws->up) {
     int timeout_ms;
@@ -935,11 +941,21 @@ coap_ws_close(coap_session_t *session) {
                      session->ws->close_reason);
       ret = session->sock.lfunc[COAP_LAYER_WS].l_write(session, ws_header, hdr_len+2);
       if (ret != hdr_len+2) {
-        return;
+        /* The write closes the socket if it finds that the connection has gone */
+        int was_open = coap_netif_available(session);
+
+        /*
+         * There will be no response to a Close that has not been sent. The
+         * lower layers still have to be closed, as the caller may be about to
+         * free the session.
+         */
+        coap_handle_event_lkd(session->context, COAP_EVENT_WS_CLOSED, session);
+        session->sock.lfunc[COAP_LAYER_WS].l_close(session);
+        return was_open ? -1 : 0;
       }
     } else {
       /* Session is already being closed down. */
-      return;
+      return 0;
     }
     /* Need to wait for close from remote end, or timeout */
     timeout_ms = 5000;
@@ -964,6 +980,12 @@ coap_ws_close(coap_session_t *session) {
     coap_handle_event_lkd(session->context, COAP_EVENT_WS_CLOSED, session);
   }
   session->sock.lfunc[COAP_LAYER_WS].l_close(session);
+  return 0;
+}
+
+void
+coap_ws_close(coap_session_t *session) {
+  coap_ws_do_close(session);
 }
 
 int

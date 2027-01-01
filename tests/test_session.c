@@ -2318,6 +2318,113 @@ t_session_ws_empty_frame(void) {
   coap_free_type(COAP_STRING, ws_session->ws);
   coap_free_type(COAP_SESSION, ws_session);
 }
+
+static ssize_t t_ws_write_result;
+static int t_ws_closed;
+
+static ssize_t
+t_ws_short_write(coap_session_t *s COAP_UNUSED, const uint8_t *data COAP_UNUSED,
+                 size_t datalen COAP_UNUSED) {
+  return t_ws_write_result;
+}
+
+static void
+t_ws_count_close(coap_session_t *s) {
+  t_ws_closed++;
+  s->sock.flags = COAP_SOCKET_EMPTY;
+}
+
+static void
+t_ws_setup(coap_session_t *s, coap_ws_state_t *ws, coap_session_type_t type) {
+  memset(s, 0, sizeof(*s));
+  memset(ws, 0, sizeof(*ws));
+  s->context = ctx;
+  s->proto = COAP_PROTO_WS;
+  s->type = type;
+  s->state = COAP_SESSION_STATE_ESTABLISHED;
+  s->ref = 1;
+  s->sock.flags = COAP_SOCKET_NOT_EMPTY | COAP_SOCKET_CONNECTED;
+  s->sock.lfunc[COAP_LAYER_SESSION].l_read = coap_ws_read;
+  s->sock.lfunc[COAP_LAYER_SESSION].l_close = coap_ws_close;
+  s->sock.lfunc[COAP_LAYER_WS].l_read = t_ws_split_read;
+  s->sock.lfunc[COAP_LAYER_WS].l_write = t_ws_short_write;
+  s->sock.lfunc[COAP_LAYER_WS].l_close = t_ws_count_close;
+  s->ws = ws;
+  ws->state = type;
+  ws->up = 1;
+  t_ws_closed = 0;
+}
+
+/* The lower layers get closed as well if the Close frame cannot be sent */
+static void
+t_session_ws_close_not_sent(void) {
+  static const coap_session_type_t types[] = {
+    COAP_SESSION_TYPE_CLIENT, COAP_SESSION_TYPE_SERVER
+  };
+  coap_session_t s;
+  coap_ws_state_t ws;
+  size_t i;
+
+  coap_lock_lock(return);
+  for (i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
+    /* Nothing is written, or just the first byte */
+    for (t_ws_write_result = 0; t_ws_write_result < 2; t_ws_write_result++) {
+      t_ws_setup(&s, &ws, types[i]);
+      coap_ws_close(&s);
+      CU_ASSERT_EQUAL(ws.sent_close, 1);
+      CU_ASSERT_EQUAL(t_ws_closed, 1);
+      CU_ASSERT(!coap_netif_available(&s));
+    }
+  }
+  coap_lock_unlock();
+}
+
+/*
+ * The same when a frame from the other end is the reason to close. The session
+ * gets disconnected as well, whether a PDU is held back or not.
+ */
+static void
+t_session_ws_read_close_not_sent(void) {
+  static const struct {
+    coap_session_type_t type;
+    size_t length;
+    uint8_t data[8];
+  } frames[] = {
+    { COAP_SESSION_TYPE_CLIENT, 4, { 0x88, 0x02, 0x03, 0xe8 } },             /* Close */
+    { COAP_SESSION_TYPE_SERVER, 8, { 0x88, 0x82, 0, 0, 0, 0, 0x03, 0xe8 } }, /* Close */
+    { COAP_SESSION_TYPE_SERVER, 7, { 0x81, 0x81, 0, 0, 0, 0, 'x' } },        /* text */
+    { COAP_SESSION_TYPE_SERVER, 3, { 0x82, 0x01, 'x' } },                    /* no mask */
+    { COAP_SESSION_TYPE_SERVER, 8, { 0x82, 0xfe, 0xff, 0xff, 0, 0, 0, 0 } }  /* too big */
+  };
+  coap_session_t s;
+  coap_ws_state_t ws;
+  size_t i;
+  int held_back;
+
+  coap_lock_lock(return);
+  t_ws_write_result = 0;
+  for (i = 0; i < sizeof(frames) / sizeof(frames[0]); i++) {
+    for (held_back = 0; held_back < 2; held_back++) {
+      t_ws_setup(&s, &ws, frames[i].type);
+      if (held_back) {
+        coap_pdu_t *pdu = coap_pdu_init(COAP_MESSAGE_NON, COAP_RESPONSE_CODE_CONTENT, 1, 0);
+
+        CU_ASSERT_PTR_NOT_NULL(pdu);
+        if (!pdu)
+          break;
+        CU_ASSERT(coap_session_delay_pdu(&s, pdu, NULL) == COAP_PDU_DELAYED);
+      }
+      t_ws_rd_src = frames[i].data;
+      t_ws_rd_avail = frames[i].length;
+      coap_read_session(ctx, &s, 0);
+      CU_ASSERT(!coap_netif_available(&s));
+      CU_ASSERT(s.state == COAP_SESSION_STATE_NONE);
+      CU_ASSERT_PTR_NULL(s.delayqueue);
+      coap_delete_node_lkd(coap_remove_first_from_delayq(&s));
+    }
+  }
+  coap_lock_unlock();
+}
 #endif /* COAP_WS_SUPPORT */
 
 #if COAP_SERVER_SUPPORT && COAP_WITH_OBSERVE_PERSIST && (defined(_WIN32) || defined(HAVE_UNISTD_H))
@@ -2523,6 +2630,8 @@ t_init_session_tests(void) {
   SESSION_TEST(suite, t_session_ws_split_frame);
   SESSION_TEST(suite, t_session_ws_empty_ping);
   SESSION_TEST(suite, t_session_ws_empty_frame);
+  SESSION_TEST(suite, t_session_ws_close_not_sent);
+  SESSION_TEST(suite, t_session_ws_read_close_not_sent);
 #endif /* COAP_WS_SUPPORT */
 
   return suite;
