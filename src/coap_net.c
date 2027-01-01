@@ -1,6 +1,6 @@
 /* coap_net.c -- CoAP context interface
  *
- * Copyright (C) 2010--2026 Olaf Bergmann <bergmann@tzi.org> and others
+ * Copyright (C) 2010--2027 Olaf Bergmann <bergmann@tzi.org> and others
  *
  * SPDX-License-Identifier: BSD-2-Clause
  *

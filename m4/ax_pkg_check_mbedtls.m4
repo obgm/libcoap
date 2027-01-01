@@ -10,7 +10,7 @@
 #
 # LICENSE
 #
-#   Copyright (c) 2026 Jon Shallow <supjps-libcoap@jpshallow.com>
+#   Copyright (c) 2026-2027 Jon Shallow <supjps-libcoap@jpshallow.com>
 #
 #   Copying and distribution of this file, with or without modification, are
 #   permitted in any medium without royalty provided the copyright notice

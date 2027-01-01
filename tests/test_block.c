@@ -1,6 +1,6 @@
 /* libcoap unit tests
  *
- * Copyright (C) 2026 Alejandro Pacheco <alepacheco99@gmail.com>
+ * Copyright (C) 2027 Alejandro Pacheco <alepacheco99@gmail.com>
  *
  * SPDX-License-Identifier: BSD-2-Clause
  *

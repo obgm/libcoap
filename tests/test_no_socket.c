@@ -1,6 +1,6 @@
 /* libcoap unit tests
  *
- * Copyright (C) 2026 John Roy
+ * Copyright (C) 2026-2027 John Roy
  *
  * SPDX-License-Identifier: BSD-2-Clause
  *

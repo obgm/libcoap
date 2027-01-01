@@ -1,7 +1,7 @@
 /*
  * coap_mem.h -- CoAP memory handling
  *
- * Copyright (C) 2010-2011,2014-2015 Olaf Bergmann <bergmann@tzi.org>
+ * Copyright (C) 2010-2011,2014-2027 Olaf Bergmann <bergmann@tzi.org>
  *
  * SPDX-License-Identifier: BSD-2-Clause
  *
