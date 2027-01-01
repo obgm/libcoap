@@ -979,6 +979,25 @@ failed:
   return ret;
 }
 
+/*
+ * Check that proxy_req is still linked into proxy_entry.
+ *
+ * Anything that can run nested I/O (coap_client_delay_first()) may have
+ * processed the upstream response and freed proxy_req, so proxy_req must be
+ * revalidated afterwards before it is dereferenced.
+ */
+static int
+coap_proxy_req_valid(coap_proxy_entry_t *proxy_entry,
+                     coap_proxy_req_t *proxy_req) {
+  coap_proxy_req_t *ptmp;
+
+  LL_FOREACH(proxy_entry->proxy_req, ptmp) {
+    if (ptmp == proxy_req)
+      return 1;
+  }
+  return 0;
+}
+
 int COAP_API
 coap_proxy_forward_request(coap_session_t *session,
                            const coap_pdu_t *request,
@@ -1189,7 +1208,6 @@ coap_proxy_forward_request_lkd(coap_session_t *session,
   /* Need to create the ongoing request pdu entry */
   proxy_type = coap_proxy_map_type(server_list->type);
   if (proxy_type & COAP_PROXY_BIT_STRIP) {
-    coap_proxy_req_t *ptmp;
     /*
      * Need to replace Proxy-Uri with Uri-Host (and Uri-Port)
      * and strip out Proxy-Scheme.
@@ -1205,13 +1223,8 @@ coap_proxy_forward_request_lkd(coap_session_t *session,
       goto failed;
     }
     /* Check proxy_req was not deleted while waiting during coap_pdu_init() */
-    LL_FOREACH(proxy_entry->proxy_req, ptmp) {
-      if (ptmp == proxy_req)
-        break;
-    }
-    if (!ptmp) {
+    if (!coap_proxy_req_valid(proxy_entry, proxy_req))
       goto failed;
-    }
 
     if (coap_is_mcast(&proxy_entry->ongoing->addr_info.remote)) {
       pdu->type = COAP_MESSAGE_NON;
@@ -1272,8 +1285,12 @@ coap_proxy_forward_request_lkd(coap_session_t *session,
       coap_log_debug("proxy: PDU generation error\n");
       goto failed;
     }
-    if (COAP_PROTO_NOT_RELIABLE(session->proto))
+    if (COAP_PROTO_NOT_RELIABLE(session->proto)) {
       pdu->max_size = coap_session_max_pdu_size_lkd(proxy_entry->ongoing);
+      /* Check proxy_req was not deleted while waiting */
+      if (!coap_proxy_req_valid(proxy_entry, proxy_req))
+        goto failed;
+    }
   }
 
   if (coap_get_data_large(request, &size, &data, &offset, &total)) {
@@ -1295,6 +1312,9 @@ coap_proxy_forward_request_lkd(coap_session_t *session,
       coap_log_debug("proxy: add data error\n");
       goto failed;
     }
+    /* Check proxy_req was not deleted while waiting for the CSM */
+    if (!coap_proxy_req_valid(proxy_entry, proxy_req))
+      goto failed;
   }
 
   coap_proxy_log_entry(proxy_req->incoming, proxy_req->pdu, proxy_req->token_used,  "fwd");
