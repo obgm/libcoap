@@ -1539,6 +1539,7 @@ man/coap_keepalive.txt
 man/coap_locking.txt
 man/coap_logging.txt
 man/coap_lwip.txt
+man/coap_memory.txt
 man/coap_no_socket.txt
 man/coap_observe.txt
 man/coap_oscore.txt

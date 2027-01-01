@@ -59,7 +59,7 @@ up by the *coap_startup*() function and should be the last *coap_**() function
 called. The only safe function that can be called after *coap_cleanup*() is
 *coap_startup*() to re-initialize the libcoap logic.
 
-*WARNING:* This must be the last _coap_*() function in *main*() as libcoap internal
+*WARNING:* This must be the last *coap_*() function in *main*() as libcoap internal
 mutexes etc. get destroyed.
 
 *NOTE:* Calling *coap_cleanup*() in one thread while continuing to use other
