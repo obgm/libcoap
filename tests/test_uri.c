@@ -1133,8 +1133,9 @@ t_llc_short_host(void) {
   coap_address_t addr;
 
   CU_ASSERT_PTR_NOT_NULL(host);
-  if (!host)
+  if (!host) {
     return;
+  }
   memcpy(host, host_s, length);
 
   CU_ASSERT(coap_address_set_llc(&addr, host, length) == 0);
