@@ -1877,6 +1877,51 @@ t_encode_pdu27(void) {
   }
 }
 
+static void
+t_encode_pdu28(void) {
+  const uint8_t obs = 1;
+  const uint8_t maxage = 60;
+  coap_opt_iterator_t opt_iter;
+  size_t saved_size;
+
+  /* Non-repeatable option before a higher option must be rejected */
+  coap_pdu_clear(pdu, pdu->max_size);
+  coap_pdu_set_code(pdu, COAP_REQUEST_CODE_GET);
+  CU_ASSERT(coap_add_option(pdu, COAP_OPTION_OBSERVE, 0, NULL) != 0);
+  CU_ASSERT(coap_add_option(pdu, COAP_OPTION_URI_PATH, 1, (const uint8_t *)"a") != 0);
+  CU_ASSERT(coap_add_option(pdu, COAP_OPTION_MAXAGE, 1, &maxage) != 0);
+  saved_size = pdu->used_size;
+
+  CU_ASSERT(coap_insert_option(pdu, COAP_OPTION_OBSERVE, 1, &obs) == 0);
+  CU_ASSERT(pdu->used_size == saved_size);
+  CU_ASSERT(coap_add_option(pdu, COAP_OPTION_OBSERVE, 1, &obs) == 0);
+  CU_ASSERT(pdu->used_size == saved_size);
+
+  /* Repeatable option before a higher option must still be allowed */
+  CU_ASSERT(coap_insert_option(pdu, COAP_OPTION_URI_PATH, 1, (const uint8_t *)"b") != 0);
+  coap_option_iterator_init(pdu, &opt_iter, COAP_OPT_ALL);
+  CU_ASSERT(coap_option_next(&opt_iter) && opt_iter.number == COAP_OPTION_OBSERVE);
+  CU_ASSERT(coap_option_next(&opt_iter) && opt_iter.number == COAP_OPTION_URI_PATH);
+  CU_ASSERT(coap_option_next(&opt_iter) && opt_iter.number == COAP_OPTION_URI_PATH);
+  CU_ASSERT(coap_option_next(&opt_iter) && opt_iter.number == COAP_OPTION_MAXAGE);
+  CU_ASSERT(coap_option_next(&opt_iter) == NULL);
+
+  /* ETag cannot be repeated on a response, but can be repeated on a request */
+  coap_pdu_clear(pdu, pdu->max_size);
+  coap_pdu_set_code(pdu, COAP_RESPONSE_CODE_CONTENT);
+  CU_ASSERT(coap_add_option(pdu, COAP_OPTION_ETAG, 1, (const uint8_t *)"1") != 0);
+  CU_ASSERT(coap_add_option(pdu, COAP_OPTION_CONTENT_FORMAT, 0, NULL) != 0);
+  saved_size = pdu->used_size;
+  CU_ASSERT(coap_insert_option(pdu, COAP_OPTION_ETAG, 1, (const uint8_t *)"2") == 0);
+  CU_ASSERT(pdu->used_size == saved_size);
+
+  coap_pdu_clear(pdu, pdu->max_size);
+  coap_pdu_set_code(pdu, COAP_REQUEST_CODE_GET);
+  CU_ASSERT(coap_add_option(pdu, COAP_OPTION_ETAG, 1, (const uint8_t *)"1") != 0);
+  CU_ASSERT(coap_add_option(pdu, COAP_OPTION_URI_PATH, 1, (const uint8_t *)"a") != 0);
+  CU_ASSERT(coap_insert_option(pdu, COAP_OPTION_ETAG, 1, (const uint8_t *)"2") != 0);
+}
+
 static int
 t_pdu_tests_create(void) {
   pdu = coap_pdu_init(0, 0, 0, COAP_DEFAULT_MTU);
@@ -1966,6 +2011,7 @@ t_init_pdu_tests(void) {
     PDU_ENCODER_TEST(suite[1], t_encode_pdu25);
     PDU_ENCODER_TEST(suite[1], t_encode_pdu26);
     PDU_ENCODER_TEST(suite[1], t_encode_pdu27);
+    PDU_ENCODER_TEST(suite[1], t_encode_pdu28);
 
   } else                         /* signal error */
     fprintf(stderr, "W: cannot add pdu parser test suite (%s)\n",

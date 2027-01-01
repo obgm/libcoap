@@ -762,6 +762,11 @@ coap_ws_read(coap_session_t *session, uint8_t *data, size_t datalen) {
       }
     } else {
       session->ws->data_ofs = 0;
+      if (bytes_size == 0) {
+        session->ws->all_hdr_in = 0;
+        session->ws->hdr_ofs = 0;
+        return 0;
+      }
     }
   }
 

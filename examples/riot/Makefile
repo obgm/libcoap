@@ -23,7 +23,15 @@ pkg:
 		RIOT_HASH=`grep PKG_VERSION= pkg_libcoap/Makefile | cut -d= -f2` ; \
 		git pull --unshallow > /dev/null 2>&1 ; \
 		if [ ! -z "$${RIOT_HASH}" ] ; then \
-			(cd pkg_libcoap/patches ; git format-patch -n $${RIOT_HASH}) ; \
+			COMMIT_FILE=pkg_libcoap/patches/0000-Commited.patch ; \
+		        echo "From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001" > $${COMMIT_FILE} ; \
+		        echo "From: Internal <test@test.com>" >> $${COMMIT_FILE} ; \
+		        echo "Date: `date`" >> $${COMMIT_FILE} ; \
+		        echo "Subject: [PATCH 1/1] RIOT: Commited" >> $${COMMIT_FILE} ; \
+		        echo "" >> $${COMMIT_FILE} ; \
+		        echo "---" >> $${COMMIT_FILE} ; \
+		        git diff "$${RIOT_HASH}"..HEAD -p --stat >> $${COMMIT_FILE} ; \
+		        echo "0000-Commited.patch" ; \
 		fi ; \
 		COMMIT_FILE=pkg_libcoap/patches/9999-Not-Yet-Commited.patch ; \
 		WC=`git diff HEAD -p --stat | wc -l` ; \

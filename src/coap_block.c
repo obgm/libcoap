@@ -572,6 +572,7 @@ int
 coap_cancel_observe_lkd(coap_session_t *session, coap_binary_t *token,
                         coap_pdu_type_t type) {
   coap_lg_crcv_t *lg_crcv, *q;
+  int cancelled = 0;
 
   assert(session);
   if (!session)
@@ -659,10 +660,11 @@ coap_cancel_observe_lkd(coap_session_t *session, coap_binary_t *token,
 #endif /* ! COAP_Q_BLOCK_SUPPORT */
         if (mid == COAP_INVALID_MID)
           break;
+        cancelled = 1;
       }
     }
   }
-  return 1;
+  return cancelled;
 }
 
 coap_lg_crcv_t *
@@ -1887,6 +1889,10 @@ pdu_408_build(coap_session_t *session, coap_lg_srcv_t *lg_srcv) {
                            coap_encode_var_safe(buf, sizeof(buf),
                                                 COAP_MEDIATYPE_APPLICATION_MB_CBOR_SEQ),
                            buf);
+  if (!coap_pdu_check_resize(pdu, pdu->used_size + 1)) {
+    coap_delete_pdu_lkd(pdu);
+    return NULL;
+  }
   pdu->token[pdu->used_size++] = COAP_PAYLOAD_START;
   pdu->data = pdu->token + pdu->used_size;
   return pdu;
@@ -2931,8 +2937,31 @@ coap_block_delete_lg_xmit(coap_session_t *session,
     return;
   }
 
+#if COAP_CLIENT_SUPPORT
+  /*
+   * The lg_xmit is about to be freed. Clear any pdu->lg_xmit pointer that
+   * still references it (e.g. lg_crcv->sent_pdu->lg_xmit set up in
+   * coap_block_new_lg_crcv() / coap_add_data_large_internal()), otherwise
+   * the pointer dangles and later code (e.g. coap_cancel_observe_lkd()
+   * writing lg_xmit->b.b1.state_token) does a use-after-free. The
+   * response-completion path does this fixup inline (lg_xmit_finished),
+   * but the timeout paths (coap_block_check_lg_xmit_timeouts() /
+   * coap_block_check_q_block1_xmit()) delete without any fixup.
+   */
+  {
+    coap_lg_crcv_t *lg_crcv;
+
+    LL_FOREACH(session->lg_crcv, lg_crcv) {
+      if (lg_crcv->sent_pdu && lg_crcv->sent_pdu->lg_xmit == lg_xmit)
+        lg_crcv->sent_pdu->lg_xmit = NULL;
+    }
+  }
+#endif /* COAP_CLIENT_SUPPORT */
+  if (lg_xmit->sent_pdu && lg_xmit->sent_pdu->lg_xmit == lg_xmit)
+    lg_xmit->sent_pdu->lg_xmit = NULL;
+
   coap_block_release_lg_xmit_data(session, lg_xmit->data_info);
-  if (COAP_PDU_IS_REQUEST(lg_xmit->sent_pdu))
+  if (lg_xmit->sent_pdu && COAP_PDU_IS_REQUEST(lg_xmit->sent_pdu))
     coap_delete_binary(lg_xmit->b.b1.app_token);
   else
     coap_delete_string(lg_xmit->b.b2.query);
@@ -3654,18 +3683,14 @@ coap_handle_request_put_block(coap_context_t *context,
 #if COAP_OSCORE_SUPPORT && COAP_SERVER_SUPPORT
     /* A transfer only ever continues within the same OSCORE recipient
        context, so differing contexts (including one of them being NULL)
-       rule the lg_srcv out.  Both NULL means neither is using OSCORE,
-       which says nothing about the two transfers belonging together, so
-       the cache key decides. */
+       rule the lg_srcv out. */
     if (session->recipient_ctx != lg_srcv->recipient_ctx)
       continue;
-    if (session->recipient_ctx != NULL ||
-        memcmp(cache_key_l, lg_srcv->cache_key, sizeof(coap_cache_key_t)) == 0)
-      break;
-#else /* !COAP_OSCORE_SUPPORT && COAP_SERVER_SUPPORT */
+#endif /* COAP_OSCORE_SUPPORT && COAP_SERVER_SUPPORT */
+    /* The same context (or none) says nothing about the two transfers
+       belonging together, so the cache key decides. */
     if (memcmp(cache_key_l, lg_srcv->cache_key, sizeof(coap_cache_key_t)) == 0)
       break;
-#endif /* !COAP_OSCORE_SUPPORT && COAP_SERVER_SUPPORT */
   }
 
   if (!lg_srcv && block.num != 0 && session->block_mode & COAP_BLOCK_NOT_RANDOM_BLOCK1) {

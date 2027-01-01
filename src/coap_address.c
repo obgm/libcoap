@@ -443,8 +443,10 @@ coap_address_set_llc(coap_address_t *addr,
   char sapstr[3] = { 0 };
   unsigned long sap;
 
-  if (host_len < LLC_HOST_LEN)
+  if (host_len < LLC_HOST_LEN) {
     coap_log_err("%s(): Invalid address length (%zu)\n", __func__, host_len);
+    return 0;
+  }
 
   host += 4;
   strncpy(addrstr, (const char *)host, HW_ADDRSTRLEN);
@@ -1232,7 +1234,12 @@ coap_address_copy(coap_address_t *dst, const coap_address_t *src) {
     }
 #endif /* COAP_IPV4_SUPPORT */
     else {
-      memcpy(&dst->addr, &src->addr, src->size);
+      size_t size = src->size;
+
+      if (size > sizeof(dst->addr))
+        size = sizeof(dst->addr);
+      dst->size = (socklen_t)size;
+      memcpy(&dst->addr, &src->addr, size);
     }
 #endif
 }

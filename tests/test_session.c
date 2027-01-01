@@ -1244,6 +1244,161 @@ t_session_non_response_same_mid(void) {
   }
 }
 
+#if COAP_SERVER_SUPPORT
+static coap_session_t *
+loopback_session(coap_context_t *context) {
+  coap_address_t addr;
+
+  coap_address_init(&addr);
+  addr.size = sizeof(struct sockaddr_in6);
+  addr.addr.sin6.sin6_family = AF_INET6;
+  addr.addr.sin6.sin6_addr = in6addr_loopback;
+  addr.addr.sin6.sin6_port = htons(20006);
+  return coap_new_client_session(context, NULL, &addr, COAP_PROTO_UDP);
+}
+
+static unsigned int repeat_runs;
+static unsigned int repeat_sent;
+static uint8_t repeat_sent_token;
+
+static void
+repeat_handler(coap_resource_t *resource COAP_UNUSED,
+               coap_session_t *s COAP_UNUSED,
+               const coap_pdu_t *request COAP_UNUSED,
+               const coap_string_t *query COAP_UNUSED,
+               coap_pdu_t *response) {
+  repeat_runs++;
+  coap_pdu_set_code(response, COAP_RESPONSE_CODE_CONTENT);
+}
+
+static ssize_t
+repeat_write(coap_session_t *s COAP_UNUSED, const uint8_t *data, size_t datalen) {
+  repeat_sent++;
+  repeat_sent_token = datalen > 4 ? data[4] : 0;
+  return (ssize_t)datalen;
+}
+
+/* Returns the number of datagrams sent for the request */
+static unsigned int
+repeat_receive(coap_session_t *s, coap_pdu_type_t type, coap_mid_t mid,
+               uint8_t token) {
+  coap_pdu_t *pdu = coap_pdu_init(type, COAP_REQUEST_CODE_GET, mid, 32);
+  unsigned int before = repeat_sent;
+
+  CU_ASSERT_PTR_NOT_NULL_FATAL(pdu);
+  CU_ASSERT(coap_add_token(pdu, 1, &token));
+  CU_ASSERT(coap_add_option(pdu, COAP_OPTION_URI_PATH, 1, (const uint8_t *)"r"));
+  coap_lock_lock(return 0);
+  coap_dispatch(coap_session_get_context(s), s, pdu);
+  coap_lock_unlock();
+  coap_delete_pdu(pdu);
+  return repeat_sent - before;
+}
+
+/* RFC7252 4.5, with the mid of each request, and what the server does for it */
+static void
+t_session_repeated_request(void) {
+  static const struct {
+    coap_pdu_type_t type;
+    coap_mid_t mid;
+    unsigned int sent;
+    unsigned int runs;
+  } steps[] = {
+    { COAP_MESSAGE_CON, 0x1000, 1, 1 },
+    { COAP_MESSAGE_NON, 0x1001, 1, 2 }, /* response with mid 0x2000 */
+    { COAP_MESSAGE_CON, 0x1000, 1, 2 }, /* repeated: the same ACK */
+    { COAP_MESSAGE_NON, 0x1001, 0, 2 }, /* repeated: ignored */
+    { COAP_MESSAGE_NON, 0x1002, 1, 3 }, /* response with mid 0x2001 */
+    { COAP_MESSAGE_CON, 0x2001, 1, 4 }  /* not a repeat, this was a response */
+  };
+  coap_context_t *l_ctx = coap_new_context(NULL);
+  coap_resource_t *resource;
+  coap_session_t *s;
+  size_t i;
+
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(l_ctx);
+  resource = coap_resource_init(coap_make_str_const("r"), 0);
+  coap_register_request_handler(resource, COAP_REQUEST_GET, repeat_handler);
+  coap_add_resource(l_ctx, resource);
+  s = loopback_session(l_ctx);
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(s);
+  s->sock.lfunc[COAP_LAYER_SESSION].l_write = repeat_write;
+  s->tx_mid = 0x1fff;
+  repeat_runs = 0;
+
+  for (i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
+    uint8_t token = (uint8_t)steps[i].mid;
+
+    repeat_sent_token = token;
+    CU_ASSERT(repeat_receive(s, steps[i].type, steps[i].mid, token) == steps[i].sent);
+    CU_ASSERT(repeat_sent_token == token);
+    CU_ASSERT(repeat_runs == steps[i].runs);
+  }
+  coap_free_context(l_ctx);
+}
+
+#if COAP_ASYNC_SUPPORT
+static coap_async_t *repeat_async;
+
+static void
+repeat_later_handler(coap_resource_t *resource COAP_UNUSED,
+                     coap_session_t *s,
+                     const coap_pdu_t *request,
+                     const coap_string_t *query COAP_UNUSED,
+                     coap_pdu_t *response) {
+  if (coap_find_async(s, coap_pdu_get_token(request))) {
+    coap_pdu_set_code(response, COAP_RESPONSE_CODE_CONTENT);
+    return;
+  }
+  repeat_runs++;
+  repeat_async = coap_register_async(s, request, 0);
+}
+
+/*
+ * The same for a NON request with a deferred response. The copy that
+ * coap_register_async() makes of the request has a mid of the server.
+ */
+static void
+t_session_repeated_deferred_request(void) {
+  coap_context_t *l_ctx = coap_new_context(NULL);
+  coap_resource_t *resource;
+  coap_session_t *s;
+  coap_mid_t copy;
+  coap_tick_t now;
+
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(l_ctx);
+  resource = coap_resource_init(coap_make_str_const("r"), 0);
+  coap_register_request_handler(resource, COAP_REQUEST_GET, repeat_later_handler);
+  coap_add_resource(l_ctx, resource);
+  s = loopback_session(l_ctx);
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(s);
+  s->sock.lfunc[COAP_LAYER_SESSION].l_write = repeat_write;
+  repeat_runs = 0;
+  repeat_sent = 0;
+  repeat_async = NULL;
+
+  CU_ASSERT(repeat_receive(s, COAP_MESSAGE_NON, 0x1001, 1) == 0);
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(repeat_async);
+  copy = repeat_async->pdu->mid;
+  CU_ASSERT(copy != 0x1001);
+  coap_async_trigger(repeat_async);
+  coap_ticks(&now);
+  coap_lock_lock(return);
+  coap_check_async(l_ctx, now + 1, NULL);
+  coap_lock_unlock();
+  CU_ASSERT(repeat_runs == 1);
+  CU_ASSERT(repeat_sent == 1);
+  CU_ASSERT(repeat_receive(s, COAP_MESSAGE_NON, 0x1001, 1) == 0);
+  CU_ASSERT(repeat_runs == 1);
+  /* A new one with the Message ID of the copy */
+  repeat_runs = 0;
+  CU_ASSERT(repeat_receive(s, COAP_MESSAGE_NON, copy, 2) == 0);
+  CU_ASSERT(repeat_runs == 1);
+  coap_free_context(l_ctx);
+}
+#endif /* COAP_ASYNC_SUPPORT */
+#endif /* COAP_SERVER_SUPPORT */
+
 static unsigned int send_fail_nacks;
 static unsigned int send_fail_responses;
 static int send_fail_nack_resend;
@@ -2093,6 +2248,77 @@ done:
   coap_delete_pdu(pong);
 }
 
+/* A zero-length binary frame must not leave coap_ws_read() stuck waiting
+ * for payload bytes on subsequent frames */
+static void
+t_session_ws_empty_frame(void) {
+  static const uint8_t server_empty[] = { 0x82, 0x00 };
+  static const uint8_t server_ping[] = { 0x82, 0x02, 0x00, COAP_SIGNALING_CODE_PING };
+  static const uint8_t client_empty[] = { 0x82, 0x80, 0x11, 0x22, 0x33, 0x44 };
+  static const uint8_t client_ping[] = {
+    0x82, 0x82, 0x11, 0x22, 0x33, 0x44,
+    0x11 ^ 0x00, 0x22 ^ COAP_SIGNALING_CODE_PING
+  };
+  static const uint8_t expected[] = { 0x00, COAP_SIGNALING_CODE_PING };
+  coap_session_t *ws_session;
+  uint8_t buf[16];
+  ssize_t ret;
+
+  ws_session = coap_malloc_type(COAP_SESSION, sizeof(coap_session_t));
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(ws_session);
+  memset(ws_session, 0, sizeof(coap_session_t));
+  ws_session->context = ctx;
+  ws_session->proto = COAP_PROTO_WS;
+  ws_session->type = COAP_SESSION_TYPE_CLIENT;
+  ws_session->sock.lfunc[COAP_LAYER_WS].l_read = t_ws_split_read;
+  ws_session->ws = coap_malloc_type(COAP_STRING, sizeof(coap_ws_state_t));
+  if (!ws_session->ws) {
+    CU_FAIL("cannot allocate WebSocket state");
+    coap_free_type(COAP_SESSION, ws_session);
+    return;
+  }
+  memset(ws_session->ws, 0, sizeof(coap_ws_state_t));
+  ws_session->ws->state = COAP_SESSION_TYPE_CLIENT;
+  ws_session->ws->up = 1;
+
+  /* Client receives a zero-length frame, then a Ping */
+  t_ws_rd_src = server_empty;
+  t_ws_rd_avail = sizeof(server_empty);
+  ret = coap_ws_read(ws_session, buf, sizeof(buf));
+  CU_ASSERT_EQUAL(ret, 0);
+  CU_ASSERT_EQUAL(ws_session->ws->all_hdr_in, 0);
+
+  t_ws_rd_src = server_ping;
+  t_ws_rd_avail = sizeof(server_ping);
+  ret = coap_ws_read(ws_session, buf, sizeof(buf));
+  CU_ASSERT_EQUAL(ret, (ssize_t)sizeof(expected));
+  if (ret == (ssize_t)sizeof(expected))
+    CU_ASSERT(memcmp(buf, expected, sizeof(expected)) == 0);
+
+  /* Server receives a masked zero-length frame, then a masked Ping */
+  memset(ws_session->ws, 0, sizeof(coap_ws_state_t));
+  ws_session->type = COAP_SESSION_TYPE_SERVER;
+  ws_session->ws->state = COAP_SESSION_TYPE_SERVER;
+  ws_session->ws->up = 1;
+
+  t_ws_rd_src = client_empty;
+  t_ws_rd_avail = sizeof(client_empty);
+  ret = coap_ws_read(ws_session, buf, sizeof(buf));
+  CU_ASSERT_EQUAL(ret, 0);
+  CU_ASSERT_EQUAL(ws_session->ws->all_hdr_in, 0);
+
+  t_ws_rd_src = client_ping;
+  t_ws_rd_avail = sizeof(client_ping);
+  ret = coap_ws_read(ws_session, buf, sizeof(buf));
+  CU_ASSERT_EQUAL(ret, (ssize_t)sizeof(expected));
+  if (ret == (ssize_t)sizeof(expected))
+    CU_ASSERT(memcmp(buf, expected, sizeof(expected)) == 0);
+
+  coap_free_type(COAP_STRING, ws_session->ws->rd_data);
+  coap_free_type(COAP_STRING, ws_session->ws);
+  coap_free_type(COAP_SESSION, ws_session);
+}
+
 static ssize_t t_ws_write_result;
 static int t_ws_closed;
 
@@ -2375,6 +2601,10 @@ t_init_session_tests(void) {
   SESSION_TEST(suite, t_session_ping_rst_wrap);
   SESSION_TEST(suite, t_session_mcast_con_dropped);
 #if COAP_SERVER_SUPPORT
+  SESSION_TEST(suite, t_session_repeated_request);
+#if COAP_ASYNC_SUPPORT
+  SESSION_TEST(suite, t_session_repeated_deferred_request);
+#endif /* COAP_ASYNC_SUPPORT */
   SESSION_TEST(suite, t_session_unlimited_server_sessions);
   SESSION_TEST(suite, t_cache_session_release);
   SESSION_TEST(suite, t_cache_expire_wrap);
@@ -2399,6 +2629,7 @@ t_init_session_tests(void) {
   SESSION_TEST(suite, t_session_ws_csm_limit);
   SESSION_TEST(suite, t_session_ws_split_frame);
   SESSION_TEST(suite, t_session_ws_empty_ping);
+  SESSION_TEST(suite, t_session_ws_empty_frame);
   SESSION_TEST(suite, t_session_ws_close_not_sent);
   SESSION_TEST(suite, t_session_ws_read_close_not_sent);
 #endif /* COAP_WS_SUPPORT */

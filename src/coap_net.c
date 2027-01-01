@@ -1398,6 +1398,8 @@ coap_send_rst(coap_session_t *session, const coap_pdu_t *request) {
 
 coap_mid_t
 coap_send_rst_lkd(coap_session_t *session, const coap_pdu_t *request) {
+  if (!request)
+    return COAP_INVALID_MID;
   if (request->type == COAP_MESSAGE_CON || request->type == COAP_MESSAGE_NON)
     return coap_send_message_type_lkd(session, request, COAP_MESSAGE_RST);
   return COAP_INVALID_MID;
@@ -2310,9 +2312,9 @@ prepend_508_ip(coap_session_t *session, coap_pdu_t *pdu) {
            * a proxy loop path, it will always decrement hop limit in code
            * above and hence timeout / drop the response as appropriate
            */
-          hop_limit = 255;
-          coap_insert_option(pdu, COAP_OPTION_HOP_LIMIT, 1,
-                             (uint8_t *)&hop_limit);
+          uint8_t max_hop_limit = 255;
+
+          coap_insert_option(pdu, COAP_OPTION_HOP_LIMIT, 1, &max_hop_limit);
           coap_add_data(pdu, len, (uint8_t *)cp);
         } else {
           /* prepend with space separator, leaving hop limit "as is" */
@@ -2481,13 +2483,10 @@ coap_send_internal(coap_session_t *session, coap_pdu_t *pdu, coap_pdu_t *request
 #if COAP_SERVER_SUPPORT
   if (session->last_resp_pdu != pdu &&
       request_pdu && COAP_PROTO_NOT_RELIABLE(session->proto) &&
-      COAP_PDU_IS_REQUEST(request_pdu) && (pdu->type == COAP_MESSAGE_ACK ||
-                                           pdu->type == COAP_MESSAGE_NON)) {
+      COAP_PDU_IS_REQUEST(request_pdu) && pdu->type == COAP_MESSAGE_ACK) {
     coap_delete_pdu_lkd(session->last_resp_pdu);
     session->last_resp_pdu = pdu;
     coap_pdu_reference_lkd(session->last_resp_pdu);
-    if (pdu->type == COAP_MESSAGE_NON)
-      session->last_req_mid_non = request_pdu->mid;
   }
 #endif /* COAP_SERVER_SUPPORT */
 
@@ -4252,21 +4251,23 @@ coap_new_error_response(const coap_pdu_t *request, coap_pdu_code_t code,
 #else
       buf[0] = '\000';
 #endif
-      /* copy all reported options into diagnostic message */
-      for (i = COAP_OPT_FILTER_SHORT - 1; i >= 0; i--) {
-        if (opts->mask & (1 << (COAP_OPT_FILTER_LONG + i))) {
-          len = strlen(buf);
-          snprintf(&buf[len], sizeof(buf) - len, "%s%d", first ? " " : ",",
-                   opts->short_opts[i]);
-          first = 0;
+      if (opts) {
+        /* copy all reported options into diagnostic message */
+        for (i = COAP_OPT_FILTER_SHORT - 1; i >= 0; i--) {
+          if (opts->mask & (1 << (COAP_OPT_FILTER_LONG + i))) {
+            len = strlen(buf);
+            snprintf(&buf[len], sizeof(buf) - len, "%s%d", first ? " " : ",",
+                     opts->short_opts[i]);
+            first = 0;
+          }
         }
-      }
-      for (i = COAP_OPT_FILTER_LONG - 1; i >= 0; i--) {
-        if (opts->mask & (1 << i)) {
-          len = strlen(buf);
-          snprintf(&buf[len], sizeof(buf) - len, "%s%d", first ? " " : ",",
-                   opts->long_opts[i]);
-          first = 0;
+        for (i = COAP_OPT_FILTER_LONG - 1; i >= 0; i--) {
+          if (opts->mask & (1 << i)) {
+            len = strlen(buf);
+            snprintf(&buf[len], sizeof(buf) - len, "%s%d", first ? " " : ",",
+                     opts->long_opts[i]);
+            first = 0;
+          }
         }
       }
       coap_add_data(response, (size_t)strlen(buf), (const uint8_t *)buf);
@@ -4348,7 +4349,10 @@ hnd_get_wellknown_lkd(coap_resource_t *resource,
                                                    COAP_MEDIATYPE_APPLICATION_LINK_FORMAT), buf)) {
         goto error;
       }
-      if (response->used_size + len + 1 > response->max_size) {
+      if (response->used_size >= response->max_size) {
+        coap_log_debug(".well-known/core: no room for data\n");
+        len = 0;
+      } else if (response->used_size + len + 1 > response->max_size) {
         /*
          * Data does not fit into a packet and no libcoap block support
          * +1 for end of options marker
@@ -5487,6 +5491,10 @@ handle_response(coap_context_t *context, coap_session_t *session,
     return;
   }
 
+  /* This may be a block that is not passed on to the application */
+  if (COAP_RESPONSE_CLASS(rcvd->code) == 2)
+    coap_reset_doing_first(session);
+
   if (session->block_mode & COAP_BLOCK_USE_LIBCOAP) {
     /* See if need to send next block to server */
     if (coap_handle_response_send_block(session, sent, rcvd)) {
@@ -5687,9 +5695,16 @@ coap_dispatch_pdu(coap_context_t *context, coap_session_t *session,
 
 #if COAP_SERVER_SUPPORT
   /* See if this a repeat request */
-  if (COAP_PDU_IS_REQUEST(pdu) && session->last_resp_pdu &&
-      pdu->mid == (pdu->type == COAP_MESSAGE_NON ? session->last_req_mid_non :
-                   session->last_resp_pdu->mid)) {
+  if (COAP_PDU_IS_REQUEST(pdu) && pdu->type == COAP_MESSAGE_NON) {
+    if (pdu->mid == session->last_req_mid_non) {
+      /* https://rfc-editor.org/rfc/rfc7252#section-4.5 */
+      coap_log_debug("Duplicate NON request ignored\n");
+      goto finish;
+    }
+    session->last_req_mid_non = pdu->mid;
+  }
+  if (COAP_PDU_IS_REQUEST(pdu) && pdu->type == COAP_MESSAGE_CON &&
+      session->last_resp_pdu && pdu->mid == session->last_resp_pdu->mid) {
 #if COAP_OSCORE_SUPPORT
     uint8_t oscore_encryption = session->oscore_encryption;
 

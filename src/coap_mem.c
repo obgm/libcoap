@@ -644,7 +644,19 @@ coap_malloc_type(coap_memory_tag_t type, size_t size) {
   void *ptr;
 
   (void)type;
+#if COAP_DEBUG_MEMORY_MATCH
+  size += sizeof(size_t);
+#endif /* COAP_DEBUG_MEMORY_MATCH */
   ptr = malloc(size);
+#if COAP_DEBUG_MEMORY_MATCH
+  /* Keep a track of the memory type in the allocated buffer */
+  if (ptr) {
+    size_t *t_type = (size_t *)ptr;
+
+    *t_type = type;
+    ptr = (void *)(++t_type);
+  }
+#endif /* COAP_DEBUG_MEMORY_MATCH */
 #if COAP_MEMORY_TYPE_TRACK
   coap_mutex_lock(&m_mem_track);
   assert(type < COAP_MEM_TAG_LAST);
@@ -665,7 +677,29 @@ coap_realloc_type(coap_memory_tag_t type, void *p, size_t size) {
   void *ptr;
 
   (void)type;
+#if COAP_DEBUG_MEMORY_MATCH
+  if (p) {
+    size_t *t_type = (size_t *)p;
+
+    t_type--;
+    if (*t_type != type) {
+      coap_log_err("coap_realloc_type: Type to realloc (%d) does not match malloc (%" PRIuS ")\n",
+                   type, *t_type);
+    }
+    p = (void *)t_type;
+  }
+  size += sizeof(size_t);
+#endif /* COAP_DEBUG_MEMORY_MATCH */
   ptr = realloc(p, size);
+#if COAP_DEBUG_MEMORY_MATCH
+  /* Keep a track of the memory type in the allocated buffer */
+  if (ptr) {
+    size_t *t_type = (size_t *)ptr;
+
+    *t_type = type;
+    ptr = (void *)(++t_type);
+  }
+#endif /* COAP_DEBUG_MEMORY_MATCH */
 #if COAP_MEMORY_TYPE_TRACK
   coap_mutex_lock(&m_mem_track);
   if (ptr) {
@@ -685,6 +719,18 @@ coap_realloc_type(coap_memory_tag_t type, void *p, size_t size) {
 void
 coap_free_type(coap_memory_tag_t type, void *p) {
   (void)type;
+#if COAP_DEBUG_MEMORY_MATCH
+  if (p) {
+    size_t *t_type = (size_t *)p;
+
+    t_type--;
+    if (*t_type != type) {
+      coap_log_err("coap_free_type: Type to free (%d) does not match malloc (%" PRIuS ")\n",
+                   type, *t_type);
+    }
+    p = (void *)t_type;
+  }
+#endif /* COAP_DEBUG_MEMORY_MATCH */
 #if COAP_MEMORY_TYPE_TRACK
   coap_mutex_lock(&m_mem_track);
   assert(type < COAP_MEM_TAG_LAST);

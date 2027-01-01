@@ -36,6 +36,7 @@ TXT3 = coap_address.txt \
 	coap_locking.txt \
 	coap_logging.txt \
 	coap_lwip.txt \
+	coap_memory.txt \
 	coap_no_socket.txt \
 	coap_observe.txt \
 	coap_oscore.txt \

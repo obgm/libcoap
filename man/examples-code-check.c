@@ -854,6 +854,8 @@ bad:
       fprintf(stderr, "%s\n", man_list[i]);
     }
   }
+  if (exit_code)
+    fprintf(stderr, "ERROR needs to be fixed\n");
   exit(exit_code);
 }
 #else /* ! __GNUC__ && ! _WIN32 */

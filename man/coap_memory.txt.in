@@ -1,0 +1,167 @@
+// -*- mode:doc; -*-
+// vim: set syntax=asciidoc tw=0
+
+coap_memory(3)
+==============
+:doctype: manpage
+:man source:   coap_memory
+:man version:  @PACKAGE_VERSION@
+:man manual:   libcoap Manual
+
+NAME
+----
+coap_memory,
+coap_malloc_type,
+coap_realloc_type,
+coap_free_type,
+coap_dump_memory_type_counts,
+- Work with CoAP memory allocations
+
+SYNOPSIS
+--------
+*#include <coap@LIBCOAP_API_VERSION@/coap.h>*
+
+*void *coap_malloc_type(coap_memory_tag_t _type_, size_t _size_);*
+
+*void *coap_realloc_type(coap_memory_tag_t _type_, void *_object_, size_t _size_);*
+
+*void coap_free_type(coap_memory_tag_t _type_, void *_object_);*
+
+*void coap_dump_memory_type_counts(coap_log_t _level_);*
+
+For specific (D)TLS library support, link with
+*-lcoap-@LIBCOAP_API_VERSION@-notls*, *-lcoap-@LIBCOAP_API_VERSION@-gnutls*,
+*-lcoap-@LIBCOAP_API_VERSION@-openssl*, *-lcoap-@LIBCOAP_API_VERSION@-mbedtls*,
+*-lcoap-@LIBCOAP_API_VERSION@-wolfssl*,
+*-lcoap-@LIBCOAP_API_VERSION@-tinydtls*
+or *-lcoap-@LIBCOAP_API_VERSION@-openhitls*. Otherwise, link with
+*-lcoap-@LIBCOAP_API_VERSION@* to get the default (D)TLS library support.
+
+DESCRIPTION
+-----------
+
+The CoAP libcoap logic supports a *malloc*(3) / *free*(3) concept that works across
+various supported platforms. Where possible, it will actually use *malloc*(3) and
+*free*(3).
+
+It also supports allocation of different types for memory constrained systems
+where blocks of RAM are preallocated for performance.
+
+Where possible, use the *coap_*() equivalent functions with an appropriate type
+for the logic area.
+
+*NOTE:* Debug support for checking that the same type is used for coap_malloc() / coap_free()
+on the same object is available if libcoap is compiled with COAP_DEBUG_MEMORY_MATCH defined.
+
+FUNCTIONS
+---------
+
+*Function: coap_malloc_type()*
+
+[source, c]
+----
+/**
+ * Type specifiers for coap_malloc_type(). Memory objects can be typed to
+ * facilitate arrays of type objects to be used instead of dynamic memory
+ * management on constrained devices.
+ */
+typedef enum {
+  COAP_STRING,          /*  0 */
+  COAP_ATTRIBUTE_NAME,  /*  1 */
+  COAP_ATTRIBUTE_VALUE, /*  2 */
+  COAP_PACKET,          /*  3 */
+  COAP_NODE,            /*  4 */
+  COAP_CONTEXT,         /*  5 */
+  COAP_ENDPOINT,        /*  6 */
+  COAP_PDU,             /*  7 */
+  COAP_PDU_BUF,         /*  8 */
+  COAP_RESOURCE,        /*  9 */
+  COAP_RESOURCEATTR,    /* 10 */
+  COAP_DTLS_SESSION,    /* 11 */
+  COAP_SESSION,         /* 12 */
+  COAP_OPTLIST,         /* 13 */
+  COAP_CACHE_KEY,       /* 14 */
+  COAP_CACHE_ENTRY,     /* 15 */
+  COAP_LG_XMIT,         /* 16 */
+  COAP_LG_CRCV,         /* 17 */
+  COAP_LG_SRCV,         /* 18 */
+  COAP_DIGEST_CTX,      /* 19 */
+  COAP_SUBSCRIPTION,    /* 20 */
+  COAP_DTLS_CONTEXT,    /* 21 */
+  COAP_OSCORE_COM,      /* 22 */
+  COAP_OSCORE_SEN,      /* 23 */
+  COAP_OSCORE_REC,      /* 24 */
+  COAP_OSCORE_EX,       /* 25 */
+  COAP_OSCORE_EP,       /* 26 */
+  COAP_OSCORE_BUF,      /* 27 */
+  COAP_COSE,            /* 28 */
+  COAP_MEM_TAG_LAST
+} coap_memory_tag_t;
+-----
+
+The *coap_malloc_type*() function will do the equivalent of *malloc*(3), but also
+specifies the memory _type_ as defined in *coap_memory_tag_t* and of size _size_;
+
+*NOTE:* This function may return NULL if there is a *malloc*(3) or equivalent failure.
+
+*Function: coap_realloc_type()*
+
+The *coap_realloc_type*() function will do the equivalent of *realloc*(3) of the
+old memory location _object_, which can be NULL, but also specifies the memory _type_
+as defined in *coap_memory_tag_t* and of the memory size _size_.  If there is a failure,
+_object_ still points to the original valid memory (if not originally NULL).
+
+*NOTE:* The only supported _type_ is *COAP_STRING*.
+
+*NOTE:* This function may return NULL if there is a *realloc*(3) or equivalent failure.
+
+*Function: coap_free_type()*
+
+The *coap_free_type*() function will do the equivalent of *free*(3) of the
+old memory location _object_, which can be NULL, but also specifies the memory _type_
+as defined in *coap_memory_tag_t*.
+
+*NOTE:* *coap_free_type*() must only be done on an object that was originally created
+by *coap_malloc_type*() or *coap_realloc_type*().
+
+*Function: coap_dump_memory_type_counts()*
+
+The *coap_dump_memory_type_counts*() function is used to report for each type on
+the times *coap_malloc_type*() was called, the peak number of active mallocs of memory
+and the number of times *coap_malloc_type*() failed.
+
+*NOTE:* Support for *coap_dump_memory_type_counts*() is only available if libcoap
+is compiled with COAP_MEMORY_TYPE_TRACK defined.
+
+*NOTE:* If enabled, the *coap_dump_memory_type_counts*() information is always reported
+at COAP_LOG_DEBUG level in *coap_cleanup*(3).
+
+RETURN VALUES
+-------------
+
+*coap_malloc_type*() and *coap_realloc_type*() return the value of the created memory,
+else NULL on failure.
+
+SEE ALSO
+--------
+*coap_init*(3)
+
+FURTHER INFORMATION
+-------------------
+See
+
+"https://rfc-editor.org/rfc/rfc7252[RFC7252: The Constrained Application Protocol (CoAP)]"
+
+for further information.
+
+BUGS
+----
+Please raise an issue on GitHub at
+https://github.com/obgm/libcoap/issues to report any bugs.
+
+Please raise a Pull Request at https://github.com/obgm/libcoap/pulls
+for any fixes.
+
+AUTHORS
+-------
+The libcoap project <libcoap-developers@lists.sourceforge.net>

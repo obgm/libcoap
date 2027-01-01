@@ -953,6 +953,8 @@ coap_socket_recv(coap_socket_t *sock, coap_packet_t *packet) {
       int dst_found = 0;
 
       packet->addr_info.remote.size = mhdr.msg_namelen;
+      if (packet->addr_info.remote.size > (socklen_t)sizeof(packet->addr_info.remote.addr))
+        packet->addr_info.remote.size = (socklen_t)sizeof(packet->addr_info.remote.addr);
       packet->length = (size_t)len;
 
       /* Walk through ancillary data records until the local interface
