@@ -1025,6 +1025,8 @@ coap_proxy_forward_request_lkd(coap_session_t *session,
   uint8_t token[8];
   size_t token_len;
   coap_proxy_req_t *proxy_req = NULL;
+  int created_proxy_req = 0;
+  int cache_ref_added = 0;
   coap_optlist_t *optlist = NULL;
   coap_opt_t *option;
   coap_opt_iterator_t opt_iter;
@@ -1138,6 +1140,7 @@ coap_proxy_forward_request_lkd(coap_session_t *session,
     }
     memset(proxy_req, 0, sizeof(coap_proxy_req_t));
     LL_PREPEND(proxy_entry->proxy_req, proxy_req);
+    created_proxy_req = 1;
 
     proxy_req->pdu = coap_const_pdu_reference_lkd(request);
     proxy_req->resource = resource;
@@ -1152,8 +1155,10 @@ coap_proxy_forward_request_lkd(coap_session_t *session,
   if (proxy_cache) {
     coap_bin_const_t j_token;
 
-    if (obs_opt)
+    if (obs_opt) {
       proxy_cache->ref++;
+      cache_ref_added = 1;
+    }
     coap_delete_bin_const(proxy_req->token_used);
     j_token = coap_pdu_get_token(proxy_cache->rsp_pdu);
     proxy_req->token_used = coap_new_bin_const(j_token.s, j_token.length);
@@ -1210,6 +1215,8 @@ coap_proxy_forward_request_lkd(coap_session_t *session,
         break;
     }
     if (!ptmp) {
+      proxy_req = NULL;
+      created_proxy_req = 0;
       goto failed;
     }
 
@@ -1317,6 +1324,26 @@ coap_proxy_forward_request_lkd(coap_session_t *session,
 
 failed:
   response->code = COAP_RESPONSE_CODE(500);
+  if (created_proxy_req && proxy_req) {
+    coap_proxy_req_t *ptmp;
+
+    LL_FOREACH(proxy_entry->proxy_req, ptmp) {
+      if (ptmp == proxy_req)
+        break;
+    }
+    if (ptmp) {
+      /* Preserve caller ownership of cache_key on failure */
+      proxy_req->cache_key = NULL;
+      if (!cache_ref_added) {
+        /* Avoid decrementing proxy_cache->ref if it was never incremented */
+        proxy_req->proxy_cache = NULL;
+      }
+      coap_proxy_del_req(proxy_entry, proxy_req);
+    }
+  } else if (cache_ref_added && proxy_cache) {
+    assert(proxy_cache->ref);
+    proxy_cache->ref--;
+  }
   coap_delete_optlist(optlist);
   coap_delete_pdu_lkd(pdu);
   return 0;
