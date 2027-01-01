@@ -3073,6 +3073,15 @@ coap_read_session(coap_context_t *ctx, coap_session_t *session, coap_tick_t now)
             }
             session->partial_pdu->hdr_size = (uint8_t)hdr_size;
             session->partial_pdu->used_size = size;
+            if (hdr_size > (size_t)session->partial_pdu->max_hdr_size) {
+              /* Header larger than the reserved headroom: reject, matching the
+               * whole-packet guard in coap_pdu_parse2(). */
+              coap_delete_pdu_lkd(session->partial_pdu);
+              session->partial_pdu = NULL;
+              session->partial_read = 0;
+              bytes_read = -1;
+              break;
+            }
             memcpy(session->partial_pdu->token - hdr_size, session->read_header, hdr_size + tok_ext_bytes);
             session->partial_read = hdr_size + tok_ext_bytes;
             if (size == 0) {
