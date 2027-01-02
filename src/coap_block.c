@@ -4661,10 +4661,41 @@ coap_block_build_body_lkd(coap_binary_t *body_data, size_t length,
      *   estimate the server has of the total size of the resource
      *   representation, measured in bytes ("size indication").
      */
-    coap_binary_t *new = coap_resize_binary(body_data, offset + length);
+    /*
+     * Grow geometrically instead of resizing to exactly offset + length.
+     * When total is absent or underestimates the body, every incoming
+     * block otherwise triggers a resize, and on RIOT/lwIP (where
+     * coap_resize_binary() always allocates a new buffer and copies the
+     * whole body) re-assembling a body from small blocks then copies
+     * O(n^2) bytes.  Doubling keeps the total copying O(n) on every
+     * platform.  The growth is capped at total when total is a larger
+     * estimate than the data received so far, so the allocation does
+     * not run ahead of the size indication.  Note body_data->length
+     * may already exceed the highest offset written when total
+     * overestimates the body; callers track the actual body length
+     * separately.
+     */
+    size_t needed = offset + length;
+    size_t old_length = body_data->length;
+    size_t new_length = old_length;
+    coap_binary_t *new;
+
+    while (new_length < needed) {
+      if (new_length > SIZE_MAX / 2) {
+        new_length = needed;
+        break;
+      }
+      new_length = new_length ? new_length * 2 : needed;
+    }
+    if (total > needed && total < new_length)
+      new_length = total;
+
+    new = coap_resize_binary(body_data, new_length);
 
     if (new) {
       body_data = new;
+      /* Do not expose uninitialised memory past the previous length */
+      memset(&body_data->s[old_length], 0, new_length - old_length);
       memcpy(&body_data->s[offset], data, length);
     } else {
       coap_delete_binary(body_data);
