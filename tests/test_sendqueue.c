@@ -356,13 +356,12 @@ static void
 t_sendqueue_basetime_wrap(void) {
   const coap_tick_t before_wrap = (coap_tick_t)0 - COAP_TICKS_PER_SECOND;
   const coap_tick_t midpoint = ((coap_tick_t)1 << (sizeof(coap_tick_t) * 8 - 1)) - 1;
-  const unsigned int idle_ms = COAP_MAX_DELAY_TICKS / COAP_TICKS_PER_SECOND * 1000;
   coap_context_t *context = coap_new_context(NULL);
   coap_queue_t *queued = coap_new_node();
 
   CU_ASSERT_EQUAL(t_sendqueue_wait_ms(before_wrap, COAP_TICKS_PER_SECOND / 2), 500);
-  CU_ASSERT_EQUAL(t_sendqueue_wait_ms(COAP_TICKS_PER_SECOND, COAP_TICKS_PER_SECOND / 2),
-                  idle_ms);
+  /* The base time is half a second later than now: due 2 s after it */
+  CU_ASSERT_EQUAL(t_sendqueue_wait_ms(COAP_TICKS_PER_SECOND, COAP_TICKS_PER_SECOND / 2), 2500);
 
   CU_ASSERT_PTR_NOT_NULL(context);
   CU_ASSERT_PTR_NOT_NULL(queued);
