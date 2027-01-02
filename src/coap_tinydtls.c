@@ -655,9 +655,10 @@ dtls_update_user_parameters(struct dtls_context_t *ctx,
   coap_tiny_context_t *t_context =
       (coap_tiny_context_t *)dtls_get_app_data(ctx);
   user_parameters->support_cid = t_context ? t_context->use_cid : 0;
-#else /* ! DTLS_MAX_CID_LENGTH > 0 */
-  (void)user_parameters;
-#endif /* ! DTLS_MAX_CID_LENGTH > 0 */
+#endif /* DTLS_MAX_CID_LENGTH > 0 */
+  /* tinyDTLS requires these extensions by default, which is stricter than other TSL libraries */
+  user_parameters->force_extended_master_secret = 0;
+  user_parameters->force_renegotiation_info = 0;
 }
 
 #ifdef DTLS_ECC
