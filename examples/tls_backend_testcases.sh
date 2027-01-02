@@ -8,6 +8,9 @@
 # - IPv6 PSK handshake success
 # - PSK client identity-hint callback
 # - PSK server identity callback
+# - PSK ALPN absent
+# - PSK ALPN multiple
+# - PSK ALPN invalid
 # - wrong PSK negative path
 # - Client first-flight loss
 # - Server HelloVerifyRequest loss
@@ -17,6 +20,13 @@
 # - PSK SNI key selection
 # - TLS-over-TCP PSK handshake success
 # - TLS-over-TCP peer close handling
+# - TLS-over-TCP PSK ALPN absent
+# - TLS-over-TCP PSK ALPN multiple
+# - TLS-over-TCP PSK ALPN invalid
+# - WebSocket-over-TLS PSK success
+# - WebSocket-over-TLS PSK ALPN absent
+# - WebSocket-over-TLS PSK ALPN multiple
+# - WebSocket-over-TLS PSK ALPN invalid
 # - TLS-over-TCP PKI handshake success
 # - PKI handshake success
 # - PKI intermediate CA chain loading
@@ -137,7 +147,8 @@ while getopts "c:s:h:n:p:L:k:u:H:IB:DPFK" OPTION; do
   esac
 done
 
-PSK_KEY_HEX=0x`echo -n "$PSK_KEY" | od -t x1 -v | sed "s/^[0-9]*$//g ; s/^[0-9]* //g ; s/ //g" | tr -d "\n" | tr '[a-z]' '[A-Z]'`
+PSK_KEY_HEX_BARE=`echo -n "$PSK_KEY" | od -t x1 -v | sed "s/^[0-9]*$//g ; s/^[0-9]* //g ; s/ //g" | tr -d "\n" | tr '[a-z]' '[A-Z]'`
+PSK_KEY_HEX=0x$PSK_KEY_HEX_BARE
 
 if [ ! -x "$CLIENT" ]; then
   echo "Client executable not found or not executable: $CLIENT"
@@ -164,6 +175,7 @@ format_uri_host () {
 }
 
 SECURE_PORT=$((BASE_PORT + 1))
+WSS_PORT=$((BASE_PORT + 2))
 TARGET_URI_HOST=$(format_uri_host "$TARGET_IP")
 SNI_URI_HOST=$(format_uri_host "$SNI_HOST")
 TARGET_URI=coaps://$TARGET_URI_HOST:$SECURE_PORT/.well-known/core
@@ -172,6 +184,7 @@ TLS_URI=coaps+tcp://$TARGET_URI_HOST:$SECURE_PORT/.well-known/core
 PKI_URI=coaps://$SNI_URI_HOST:$SECURE_PORT/.well-known/core
 TLS_PKI_URI=coaps+tcp://$SNI_URI_HOST:$SECURE_PORT/.well-known/core
 WILDCARD_URI=coaps://server.example:$SECURE_PORT/.well-known/core
+WSS_URI=coaps+ws://$TARGET_URI_HOST:$WSS_PORT/.well-known/core
 
 if command -v mktemp >/dev/null 2>&1; then
   LOGDIR=$(mktemp -d "${TMPDIR:-/tmp}"/libcoap-tls-backend.XXXXXX)
@@ -271,7 +284,7 @@ start_server () {
   proto=$4
   id_file=$5
   server_log=$LOGDIR/$case_name.server
-  server_args="-p $BASE_PORT -k $PSK_KEY -h $PSK_HINT -v 8 $DTLS_LOGS"
+  server_args="-p $BASE_PORT -k $PSK_KEY -h $PSK_HINT -v 8 $DTLS_LOGS -w ,$WSS_PORT"
 
   if [ -n "$SERVER_PID" ]; then
     kill "$SERVER_PID" >/dev/null 2>&1
@@ -303,7 +316,7 @@ start_server () {
        grep -Eq "created (DTLS|TLS)[[:space:]]+endpoint" "$server_log"; then
       return 0
     fi
-    sleep 1
+    sleep 0.2
   done
 
   return 1
@@ -822,7 +835,7 @@ start_pki_server () {
        grep -Eq "created (DTLS|TLS)[[:space:]]+endpoint" "$server_log"; then
       return 0
     fi
-    sleep 1
+    sleep 0.2
   done
 
   return 1
@@ -1002,6 +1015,64 @@ run_psk_identity_callback () {
     pass_case
   else
     fail_case "$case_name" "server identity callback did not select PSK"
+  fi
+}
+
+run_psk_alpn_absent () {
+  case_name=psk_alpn_absent
+  echo -n "PSK ALPN absent - "
+
+  if ! start_server "$case_name"; then
+    fail_case "$case_name" "server did not start"
+    return
+  fi
+
+  # use of ALPN is the default for libcoap clients, verify handshake succeeds if it isn't present
+  if openssl s_client -connect $TARGET_IP:$SECURE_PORT -cipher PSK -dtls1_2 \
+     -psk_identity $PSK_HINT -psk $PSK_KEY_HEX_BARE < /dev/null &> $LOGDIR/$case_name.client &&
+     assert_contains "$LOGDIR/$case_name.server" "COAP_EVENT_DTLS_CONNECTED"; then
+    pass_case
+  else
+    fail_case "$case_name" "failed to connect without an ALPN ID"
+  fi
+}
+
+run_psk_alpn_multiple () {
+  case_name=psk_alpn_multiple
+  echo -n "PSK ALPN multiple - "
+
+  if ! start_server "$case_name"; then
+    fail_case "$case_name" "server did not start"
+    return
+  fi
+
+  # JJ = 0x4A 0x4A, RFC8701 GREASE value
+  # co = expected ALPN ID for CoAP over DTLS
+  if openssl s_client -alpn JJ,co -connect $TARGET_IP:$SECURE_PORT -cipher PSK -dtls1_2 \
+     -psk_identity $PSK_HINT -psk $PSK_KEY_HEX_BARE < /dev/null &> $LOGDIR/$case_name.client &&
+     assert_contains "$LOGDIR/$case_name.server" "COAP_EVENT_DTLS_CONNECTED"; then
+    pass_case
+  else
+    fail_case "$case_name" "failed to connect with multiple ALPN IDs"
+  fi
+}
+
+run_psk_alpn_invalid () {
+  case_name=psk_alpn_invalid
+  echo -n "PSK ALPN invalid - "
+
+  if ! start_server "$case_name"; then
+    fail_case "$case_name" "server did not start"
+    return
+  fi
+
+  # JJ = 0x4A 0x4A, RFC8701 GREASE value
+  if ! openssl s_client -alpn JJ -connect $TARGET_IP:$SECURE_PORT -cipher PSK -dtls1_2 \
+       -psk_identity $PSK_HINT -psk $PSK_KEY_HEX_BARE < /dev/null &> $LOGDIR/$case_name.client &&
+     assert_contains "$LOGDIR/$case_name.client" "SSL alert number 120"; then
+    pass_case
+  else
+    fail_case "$case_name" "Fatal Alert (no application protocol) was not raised"
   fi
 }
 
@@ -1216,6 +1287,142 @@ run_tls_psk_peer_close () {
     pass_case
   else
     fail_case "$case_name" "TLS-over-TCP peer close did not report a (D)TLS close/error event"
+  fi
+}
+
+run_tls_psk_alpn_absent () {
+  case_name=tls_psk_alpn_absent
+  echo -n "TLS-over-TCP PSK ALPN absent - "
+
+  if ! start_server "$case_name" "" "" "coaps+tcp"; then
+    fail_case "$case_name" "server did not start"
+    return
+  fi
+
+  # use of ALPN is the default for libcoap clients, verify handshake succeeds if it isn't present
+  if openssl s_client -connect $TARGET_IP:$SECURE_PORT -cipher PSK -tls1_2 \
+     -psk_identity $PSK_HINT -psk $PSK_KEY_HEX_BARE < /dev/null &> $LOGDIR/$case_name.client &&
+     assert_contains "$LOGDIR/$case_name.server" "COAP_EVENT_DTLS_CONNECTED"; then
+    pass_case
+  else
+    fail_case "$case_name" "failed to connect without an ALPN ID"
+  fi
+}
+
+run_tls_psk_alpn_multiple () {
+  case_name=tls_psk_alpn_multiple
+  echo -n "TLS-over-TCP PSK ALPN multiple - "
+
+  if ! start_server "$case_name" "" "" "coaps+tcp"; then
+    fail_case "$case_name" "server did not start"
+    return
+  fi
+
+  # JJ = 0x4A 0x4A, RFC8701 GREASE value
+  # coap = expected ALPN ID for CoAP over TLS
+  if openssl s_client -alpn JJ,coap -connect $TARGET_IP:$SECURE_PORT -cipher PSK -tls1_2 \
+     -psk_identity $PSK_HINT -psk $PSK_KEY_HEX_BARE < /dev/null &> $LOGDIR/$case_name.client &&
+     assert_contains "$LOGDIR/$case_name.server" "COAP_EVENT_DTLS_CONNECTED"; then
+    pass_case
+  else
+    fail_case "$case_name" "failed to connect with multiple ALPN IDs"
+  fi
+}
+
+run_tls_psk_alpn_invalid () {
+  case_name=tls_psk_alpn_invalid
+  echo -n "TLS-over-TCP PSK ALPN invalid - "
+
+  if ! start_server "$case_name" "" "" "coaps+tcp"; then
+    fail_case "$case_name" "server did not start"
+    return
+  fi
+
+  # JJ = 0x4A 0x4A, RFC8701 GREASE value
+  if ! openssl s_client -alpn JJ -connect $TARGET_IP:$SECURE_PORT -cipher PSK -tls1_2 \
+       -psk_identity $PSK_HINT -psk $PSK_KEY_HEX_BARE < /dev/null &> $LOGDIR/$case_name.client &&
+     assert_contains "$LOGDIR/$case_name.client" "SSL alert number 120"; then
+    pass_case
+  else
+    fail_case "$case_name" "Fatal Alert (no application protocol) was not raised"
+  fi
+}
+
+run_wss_psk_success () {
+  case_name=wss_psk_success
+  echo -n "WebSocket-over-TLS PSK success - "
+
+  if ! start_server "$case_name"; then
+    fail_case "$case_name" "server did not start"
+    return
+  fi
+
+  run_client "$case_name" "$PSK_KEY" "" "$CLIENT_TIMEOUT" "$WSS_URI"
+
+  if assert_contains "$LOGDIR/$case_name.client" "COAP_EVENT_DTLS_CONNECTED" &&
+     assert_contains "$LOGDIR/$case_name.client" "2\\.05" &&
+     assert_contains "$LOGDIR/$case_name.server" "call handler for pseudo resource '.well-known/core'"; then
+    pass_case
+  else
+    fail_case "$case_name" "WebSocket-over-TLS PSK GET did not complete"
+  fi
+}
+
+run_wss_psk_alpn_absent () {
+  case_name=wss_psk_alpn_absent
+  echo -n "WebSocket-over-TLS PSK ALPN absent - "
+
+  if ! start_server "$case_name"; then
+    fail_case "$case_name" "server did not start"
+    return
+  fi
+
+  # use of ALPN is the default for libcoap clients, verify handshake succeeds if it isn't present
+  if openssl s_client -connect $TARGET_IP:$WSS_PORT -cipher PSK -tls1_2 \
+     -psk_identity $PSK_HINT -psk $PSK_KEY_HEX_BARE < /dev/null &> $LOGDIR/$case_name.client &&
+     assert_contains "$LOGDIR/$case_name.server" "COAP_EVENT_DTLS_CONNECTED"; then
+    pass_case
+  else
+    fail_case "$case_name" "failed to connect without an ALPN ID"
+  fi
+}
+
+run_wss_psk_alpn_multiple () {
+  case_name=wss_psk_alpn_multiple
+  echo -n "WebSocket-over-TLS PSK ALPN multiple - "
+
+  if ! start_server "$case_name"; then
+    fail_case "$case_name" "server did not start"
+    return
+  fi
+
+  # JJ = 0x4A 0x4A, RFC8701 GREASE value
+  # http/1.1 = expected ALPN ID for WebSocket
+  if openssl s_client -alpn JJ,http/1.1 -connect $TARGET_IP:$WSS_PORT -cipher PSK -tls1_2 \
+     -psk_identity $PSK_HINT -psk $PSK_KEY_HEX_BARE < /dev/null &> $LOGDIR/$case_name.client &&
+     assert_contains "$LOGDIR/$case_name.server" "COAP_EVENT_DTLS_CONNECTED"; then
+    pass_case
+  else
+    fail_case "$case_name" "failed to connect with multiple ALPN IDs"
+  fi
+}
+
+run_wss_psk_alpn_invalid () {
+  case_name=wss_psk_alpn_invalid
+  echo -n "WebSocket-over-TLS PSK ALPN invalid - "
+
+  if ! start_server "$case_name"; then
+    fail_case "$case_name" "server did not start"
+    return
+  fi
+
+  # JJ = 0x4A 0x4A, RFC8701 GREASE value
+  if ! openssl s_client -alpn JJ -connect $TARGET_IP:$WSS_PORT -cipher PSK -tls1_2 \
+       -psk_identity $PSK_HINT -psk $PSK_KEY_HEX_BARE < /dev/null &> $LOGDIR/$case_name.client &&
+     assert_contains "$LOGDIR/$case_name.client" "SSL alert number 120"; then
+    pass_case
+  else
+    fail_case "$case_name" "Fatal Alert (no application protocol) was not raised"
   fi
 }
 
@@ -1903,6 +2110,9 @@ run_psk_success
 run_psk_ipv6_success
 run_psk_identity_hint_callback
 run_psk_identity_callback
+run_psk_alpn_absent
+run_psk_alpn_multiple
+run_psk_alpn_invalid
 run_wrong_psk
 run_client_first_flight_loss
 run_server_hello_verify_loss
@@ -1912,6 +2122,13 @@ run_server_flight_loss_timeout
 run_psk_sni
 run_tls_psk_success
 run_tls_psk_peer_close
+run_tls_psk_alpn_absent
+run_tls_psk_alpn_multiple
+run_tls_psk_alpn_invalid
+run_wss_psk_success
+run_wss_psk_alpn_absent
+run_wss_psk_alpn_multiple
+run_wss_psk_alpn_invalid
 run_tls_pki_success
 run_pki_success
 run_pki_intermediate_chain

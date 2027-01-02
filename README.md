@@ -64,6 +64,8 @@ The following RFCs are supported
 
 * [RFC9177: Constrained Application Protocol (CoAP) Block-Wise Transfer Options Supporting Robust Transmission](https://rfc-editor.org/rfc/rfc9177)
 
+* [RFC9952: Application-Layer Protocol Negotiation (ALPN) ID for CoAP over DTLS](https://www.rfc-editor.org/info/rfc9952)
+
 * [RFC10020: Group Communication for the Constrained Application Protocol (CoAP)](https://rfc-editor.org/rfc/rfc10020)
 
 * [RFC10021: Group Object Security for Constrained RESTful Environments (Group OSCORE)](https://rfc-editor.org/rfc/rfc10021)

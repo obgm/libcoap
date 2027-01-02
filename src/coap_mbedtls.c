@@ -1286,6 +1286,31 @@ setup_pki_credentials(mbedtls_x509_crt *cacert,
   return 1;
 }
 
+static void
+setup_alpn(coap_session_t *c_session, coap_mbedtls_env_t *m_env) {
+#if defined(MBEDTLS_SSL_ALPN)
+  int ret = 0;
+  static const char *alpn_list[] = { NULL, NULL };
+  if (c_session->proto == COAP_PROTO_DTLS) {
+    alpn_list[0] = "co"; /* RFC 9952 */
+  }
+#if !COAP_DISABLE_TCP
+  if (c_session->proto == COAP_PROTO_TLS) {
+    alpn_list[0] = "coap"; /* RFC 8323 */
+  }
+#endif
+#if COAP_WS_SUPPORT
+  if (c_session->proto == COAP_PROTO_WSS) {
+    /* RFC 9112; note: "coap" is used as the WebSocket Subprotocol Name */
+    alpn_list[0] = "http/1.1";
+  }
+#endif
+  if (!alpn_list[0] || (ret = mbedtls_ssl_conf_alpn_protocols(&m_env->conf, alpn_list)) != 0) {
+    coap_log_err("ALPN setup failed %d)\n", ret);
+  }
+#endif /* MBEDTLS_SSL_ALPN */
+}
+
 #if defined(MBEDTLS_SSL_SRV_C)
 /*
  * PKI SNI callback.
@@ -1479,6 +1504,7 @@ setup_server_ssl_session(coap_session_t *c_session,
   mbedtls_ssl_conf_handshake_timeout(&m_env->conf, COAP_DTLS_RETRANSMIT_MS,
                                      COAP_DTLS_RETRANSMIT_TOTAL_MS);
 #endif /* MBEDTLS_SSL_PROTO_DTLS */
+  setup_alpn(c_session, m_env);
 
   if (m_context->psk_pki_enabled & IS_PSK) {
 #if defined(MBEDTLS_KEY_EXCHANGE__SOME__PSK_ENABLED)
@@ -1733,6 +1759,7 @@ setup_client_ssl_session(coap_session_t *c_session,
 #if !COAP_USE_PSA_CRYPTO
   mbedtls_ssl_conf_rng(&m_env->conf, mbedtls_ctr_drbg_random, &m_env->ctr_drbg);
 #endif /* !COAP_USE_PSA_CRYPTO */
+  setup_alpn(c_session, m_env);
 
   if (m_context->psk_pki_enabled & IS_PSK) {
 #if defined(MBEDTLS_KEY_EXCHANGE__SOME__PSK_ENABLED)
@@ -1812,17 +1839,6 @@ setup_client_ssl_session(coap_session_t *c_session,
       coap_log_err("PKI setup failed\n");
       return ret;
     }
-#if defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_ALPN)
-    if (c_session->proto == COAP_PROTO_TLS ||
-        c_session->proto == COAP_PROTO_WSS) {
-      static const char *alpn_list[] = { "coap", NULL };
-
-      ret = mbedtls_ssl_conf_alpn_protocols(&m_env->conf, alpn_list);
-      if (ret != 0) {
-        coap_log_err("ALPN setup failed %d)\n", ret);
-      }
-    }
-#endif /* MBEDTLS_SSL_SRV_C && MBEDTLS_SSL_ALPN */
     mbedtls_ssl_set_hostname(&m_env->ssl, m_context->setup_data.client_sni);
 #if defined(MBEDTLS_SSL_PROTO_DTLS)
 #if MBEDTLS_VERSION_NUMBER >= 0x02100100
@@ -1958,7 +1974,7 @@ do_mbedtls_handshake(coap_session_t *c_session,
     coap_log_debug("hello verification requested\n");
     goto reset;
   case MBEDTLS_ERR_SSL_INVALID_MAC:
-    goto fail;
+  case MBEDTLS_ERR_SSL_NO_APPLICATION_PROTOCOL:
 #ifdef MBEDTLS_2_X_COMPAT
   case MBEDTLS_ERR_SSL_UNKNOWN_CIPHER:
 #else /* ! MBEDTLS_2_X_COMPAT */
