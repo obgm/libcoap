@@ -259,6 +259,7 @@ struct coap_lg_srcv_t {
   coap_resource_t *resource; /**< associated resource */
   coap_rblock_t rec_blocks; /** < list of received blocks */
   coap_bin_const_t *last_token; /**< last used token */
+  coap_mid_t block0_mid; /**< Message ID of the received block 0 */
   uint32_t ref;          /**< Reference count */
 #if COAP_Q_BLOCK_SUPPORT
   int32_t r_m_payload_set; /**< Last payload set when requested missing blocks */
