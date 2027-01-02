@@ -1513,6 +1513,137 @@ t_block_block1_szx_gap(void) {
   CU_ASSERT(len == 0);
 }
 
+struct block1_restart_step {
+  uint16_t mid;
+  uint32_t blk;
+  uint8_t token;
+  uint8_t fill;
+};
+
+/*
+ * Sends 16-byte Block1 blocks without a Request-Tag, with the given
+ * Message IDs, and checks the assembled body of the completed transfer.
+ */
+static void
+t_block_block1_restart_case(const struct block1_restart_step *steps,
+                            size_t count, const uint8_t *expected,
+                            size_t expected_len) {
+  coap_context_t *sctx;
+  coap_session_t *ssession;
+  coap_resource_t *resource;
+  coap_address_t addr;
+  coap_lg_srcv_t *free_lg_srcv;
+  size_t i;
+  int added_block;
+
+  coap_address_init(&addr);
+  addr.size = sizeof(struct sockaddr_in6);
+  addr.addr.sin6.sin6_family = AF_INET6;
+  addr.addr.sin6.sin6_addr = in6addr_loopback;
+  addr.addr.sin6.sin6_port = htons(20006);
+
+  sctx = coap_new_context(NULL);
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(sctx);
+  coap_context_set_block_mode(sctx, COAP_BLOCK_USE_LIBCOAP |
+                              COAP_BLOCK_SINGLE_BODY);
+  ssession = coap_new_client_session(sctx, NULL, &addr, COAP_PROTO_UDP);
+  CU_ASSERT_PTR_NOT_NULL(ssession);
+  if (!ssession) {
+    coap_free_context(sctx);
+    return;
+  }
+
+  coap_lock_lock(return);
+  resource = coap_resource_init(coap_make_str_const("y"), 0);
+  if (resource) {
+    coap_add_resource_lkd(sctx, resource);
+
+    for (i = 0; i < count; i++) {
+      coap_pdu_t *request;
+      coap_pdu_t *response;
+      uint8_t payload[16];
+      uint8_t buf[4];
+      int ret;
+
+      memset(payload, steps[i].fill, sizeof(payload));
+      request = coap_pdu_init(COAP_MESSAGE_CON, COAP_REQUEST_CODE_PUT,
+                              steps[i].mid, 256);
+      response = coap_pdu_init(COAP_MESSAGE_ACK, 0, 0, 256);
+      CU_ASSERT_PTR_NOT_NULL(request);
+      CU_ASSERT_PTR_NOT_NULL(response);
+      if (!request || !response) {
+        coap_delete_pdu_lkd(response);
+        coap_delete_pdu_lkd(request);
+        break;
+      }
+      coap_add_token(request, 1, &steps[i].token);
+      coap_add_option(request, COAP_OPTION_URI_PATH, 1, (const uint8_t *)"y");
+      coap_add_option(request, COAP_OPTION_BLOCK1,
+                      coap_encode_var_safe(buf, sizeof(buf), steps[i].blk),
+                      buf);
+      coap_add_option(request, COAP_OPTION_SIZE1,
+                      coap_encode_var_safe(buf, sizeof(buf), expected_len),
+                      buf);
+      coap_add_data(request, sizeof(payload), payload);
+      ret = coap_handle_request_put_block(sctx, ssession, request, response,
+                                          resource, NULL, &added_block,
+                                          &free_lg_srcv);
+      if (i + 1 < count) {
+        /* Body incomplete: 2.31 Continue, handler not called yet */
+        CU_ASSERT(ret == 1);
+        CU_ASSERT(response->code == COAP_RESPONSE_CODE(231));
+      } else {
+        const uint8_t *data;
+        size_t length;
+        size_t offset;
+        size_t total;
+
+        CU_ASSERT(ret == 0);
+        length = 0;
+        CU_ASSERT(coap_get_data_large(request, &length, &data, &offset,
+                                      &total) == 1);
+        CU_ASSERT(length == expected_len);
+        if (length == expected_len)
+          CU_ASSERT(memcmp(data, expected, length) == 0);
+      }
+      coap_delete_pdu_lkd(response);
+      coap_delete_pdu_lkd(request);
+    }
+  }
+  coap_lock_unlock();
+
+  coap_session_release(ssession);
+  coap_free_context(sctx);
+}
+
+/*
+ * Without a Request-Tag, a block 0 with a new Message ID restarts the
+ * transfer and drops the abandoned body, while a late copy of the original
+ * block 0 (same Message ID, arriving after block 1) must not.
+ */
+static void
+t_block_block1_restart_and_late_copy(void) {
+  static const struct block1_restart_step restart[] = {
+    { 100, (0 << 4) | (1 << 3) | 0, 0x61, '0' },
+    { 101, (0 << 4) | (1 << 3) | 0, 0x62, 'A' },
+    { 102, (1 << 4) | (0 << 3) | 0, 0x62, 'B' },
+  };
+  static const struct block1_restart_step late_copy[] = {
+    { 300, (0 << 4) | (1 << 3) | 0, 0x63, 'A' },
+    { 301, (1 << 4) | (1 << 3) | 0, 0x63, 'B' },
+    { 300, (0 << 4) | (1 << 3) | 0, 0x63, 'A' },
+    { 302, (2 << 4) | (0 << 3) | 0, 0x63, 'C' },
+  };
+  uint8_t expected[48];
+
+  memset(expected, 'A', 16);
+  memset(&expected[16], 'B', 16);
+  t_block_block1_restart_case(restart, 3, expected, 32);
+
+  memset(&expected[32], 'C', 16);
+  t_block_block1_restart_case(late_copy, 4, expected, 48);
+}
+
 /*
  * A block of one Block1 transfer must not be added to the body of another
  * transfer.  The two requests here differ only in their Uri-Path.
@@ -2402,6 +2533,7 @@ t_init_block_tests(void) {
   BLOCK_TEST(suite, t_block_block1_szx_downshift);
   BLOCK_TEST(suite, t_block_block1_szx_downshift_late_copy);
   BLOCK_TEST(suite, t_block_block1_szx_gap);
+  BLOCK_TEST(suite, t_block_block1_restart_and_late_copy);
   BLOCK_TEST(suite, t_block_block1_other_request);
   BLOCK_TEST(suite, t_block_block1_other_method);
   BLOCK_TEST(suite, t_block_block1_smaller_than_max);
