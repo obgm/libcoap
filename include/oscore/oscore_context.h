@@ -108,6 +108,7 @@ struct oscore_ctx_t {
   uint8_t rfc8613_b_1_2; /**< 1 if rfc8613 B.1.2 enabled else 0 */
   /* RFC8613 B.2 */
   uint8_t rfc8613_b_2;   /**< 1 if rfc8613 B.2 protocol else 0 */
+  uint8_t b_2_derived;   /**< 1 if set up by rfc8613 B.2 protocol else 0 */
   uint32_t replay_window_size;
   /* Tracking */
   uint32_t ssn_freq;     /**< Sender Seq Num update frequency */

@@ -450,7 +450,8 @@ coap_oscore_new_pdu_encrypted_lkd(coap_session_t *session,
                           COAP_MESSAGE_CON : pdu->type,
                           code,
                           pdu->mid,
-                          pdu->used_size + coap_oscore_overhead(session, pdu));
+                          pdu->used_size + coap_oscore_overhead(session, pdu) +
+                          (kid_context ? kid_context->length + 1 : 0));
   if (osc_pdu == NULL)
     return NULL;
 
@@ -1010,9 +1011,10 @@ build_and_send_error_pdu(coap_session_t *session,
     if (!osc_pdu)
       goto fail_resp;
     session->oscore_encryption = 0;
-    /* Pass the request so an Echo challenge is cached in last_resp_pdu and
-       a retransmission gets the same challenge back, not a new one. */
-    coap_send_internal(session, osc_pdu, echo_data ? rcvd : NULL);
+    /* Pass the request so an Echo challenge, or the R2 of Appendix B.2, is
+       cached in last_resp_pdu and a retransmission gets the same one back,
+       not a new one. */
+    coap_send_internal(session, osc_pdu, rcvd);
     coap_delete_pdu_lkd(err_pdu);
     err_pdu = NULL;
   } else {
@@ -1073,6 +1075,20 @@ oscore_replay_restore(oscore_replay_state_t *st, oscore_recipient_ctx_t *rcp) {
   rcp->initial_state = st->initial_state;
   st->saved = 0;
   coap_log_oscore("OSCORE: replay state restored after verification failure\n");
+}
+
+/*
+ * Appendix B.2: use another ID Context, and the keys derived from it, for a
+ * message that still has to be verified. Returns the previous ID Context, to
+ * put it back with oscore_update_ctx() if the verification fails.
+ */
+static coap_bin_const_t *
+oscore_b_2_try_id_context(oscore_ctx_t *osc_ctx, coap_bin_const_t *id_context) {
+  coap_bin_const_t *previous = osc_ctx->id_context;
+
+  osc_ctx->id_context = NULL;
+  oscore_update_ctx(osc_ctx, id_context);
+  return previous;
 }
 
 /* pdu contains incoming message with encrypted COSE ciphertext payload
@@ -1137,6 +1153,12 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
   uint8_t external_aad_buffer[E_AAD_BUF_LEN];
   coap_bin_const_t external_aad;
   oscore_sender_ctx_t *snd_ctx = NULL;
+  /* Appendix B.2 changes to undo if the message is not verified */
+  COAP_OSCORE_B_2_STEP b_2_prev_step = session->b_2_step;
+  coap_bin_const_t *b_2_prev_id_context = NULL;
+  oscore_ctx_t *b_2_updated_ctx = NULL; /* Step 3 and step 4 */
+  oscore_ctx_t *b_2_new_ctx = NULL;     /* Step 2 */
+  int verified = 0;
 #if COAP_CLIENT_SUPPORT
   coap_pdu_t *sent_pdu = NULL;
 #endif /* COAP_CLIENT_SUPPORT */
@@ -1291,7 +1313,7 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
         osc_ctx = oscore_find_context(session,
                                       cose->key_id,
                                       NULL,
-                                      session->oscore_r2 != 0 ? (uint8_t *)&session->oscore_r2 : NULL,
+                                      NULL,
                                       &rcp_ctx);
         ptr = cose->kid_context.s;
         length = cose->kid_context.length;
@@ -1300,6 +1322,8 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
           /* Processing Appendix B.2 protocol */
           /* Need to CBOR unwrap kid_context */
           coap_bin_const_t kid_context;
+          oscore_ctx_t *r2_ctx = NULL;
+          oscore_recipient_ctx_t *r2_rcp_ctx = NULL;
 
           if (oscore_cbor_get_next_element(&ptr, &length) != CBOR_BYTE_STRING ||
               oscore_cbor_get_length_checked(&ptr, &length,
@@ -1314,7 +1338,18 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
           kid_context.s = ptr;
           cose_encrypt0_set_kid_context(cose, (coap_bin_const_t *)&kid_context);
 
-          if (session->oscore_r2 != 0) {
+          if (session->oscore_r2 != 0 &&
+              cose->kid_context.length > sizeof(session->oscore_r2) &&
+              memcmp(cose->kid_context.s, &session->oscore_r2,
+                     sizeof(session->oscore_r2)) == 0) {
+            /* The ID Context starts with the R2 that was sent in step 2 */
+            r2_ctx = oscore_find_context_in_ram(session->context,
+                                                cose->key_id,
+                                                NULL,
+                                                (uint8_t *)&session->oscore_r2,
+                                                &r2_rcp_ctx);
+          }
+          if (r2_ctx) {
             /* B.2 step 4 */
             coap_bin_const_t *kc = coap_new_bin_const(cose->kid_context.s,
                                                       cose->kid_context.length);
@@ -1324,7 +1359,15 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
 
             session->b_2_step = COAP_OSCORE_B_2_STEP_4;
             coap_log_oscore("Appendix B.2 server step 4 (R2 || R3)\n");
-            oscore_update_ctx(osc_ctx, kc);
+            osc_ctx = r2_ctx;
+            rcp_ctx = r2_rcp_ctx;
+            b_2_prev_id_context = oscore_b_2_try_id_context(osc_ctx, kc);
+            b_2_updated_ctx = osc_ctx;
+          } else if (osc_ctx->id_context &&
+                     coap_binary_equal(osc_ctx->id_context,
+                                       &cose->kid_context)) {
+            /* Request #2 again, for which step 4 has been done */
+            session->b_2_step = COAP_OSCORE_B_2_NONE;
           } else {
             session->b_2_step = COAP_OSCORE_B_2_STEP_2;
             coap_log_oscore("Appendix B.2 server step 2 (ID1)\n");
@@ -1335,6 +1378,8 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
                                            &cose->kid_context);
             if (osc_ctx == NULL)
               goto error;
+            osc_ctx->b_2_derived = 1;
+            b_2_new_ctx = osc_ctx;
             /*
              * Complete the Verify (B.2 step 2)
              * before sending back the response
@@ -1363,8 +1408,11 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
                                  0);
       goto error_no_ack;
     }
-    /* to be used for encryption of returned response later */
-    if (!no_replay)
+    /*
+     * to be used for encryption of returned response later, but with
+     * Appendix B.2 only once the request has been verified
+     */
+    if (!no_replay && !b_2_new_ctx && !b_2_updated_ctx)
       coap_oscore_session_set_recipient_ctx(session, rcp_ctx);
     snd_ctx = osc_ctx->sender_context;
 
@@ -1442,7 +1490,8 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
           kid_context.s = ptr;
           cose_encrypt0_set_kid_context(cose, &kid_context);
         }
-        if (ptr && !coap_binary_equal(osc_ctx->id_context, &cose->kid_context)) {
+        if (ptr && osc_ctx->id_context &&
+            !coap_binary_equal(osc_ctx->id_context, &cose->kid_context)) {
           /* If Appendix B.2 step 3 is in operation */
           /* Need to update Security Context with new (R2 || ID1) ID Context */
           coap_binary_t *kc = coap_new_binary(cose->kid_context.length +
@@ -1462,7 +1511,9 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
 
           session->b_2_step = COAP_OSCORE_B_2_STEP_3;
           coap_log_oscore("Appendix B.2 client step 3 (R2 || ID1)\n");
-          oscore_update_ctx(osc_ctx, (coap_bin_const_t *)kc);
+          b_2_prev_id_context = oscore_b_2_try_id_context(osc_ctx,
+                                                          (coap_bin_const_t *)kc);
+          b_2_updated_ctx = osc_ctx;
         } else {
           session->b_2_step = COAP_OSCORE_B_2_STEP_5;
           coap_log_oscore("Appendix B.2 client step 5 (R2 || R3)\n");
@@ -1935,6 +1986,25 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
   }
   /* Replay window update is now verified */
   rcp_ctx->rollback_valid = 0;
+  /* As is the Appendix B.2 ID Context */
+  verified = 1;
+  if (b_2_updated_ctx) {
+    if (coap_request) {
+      /* Step 4 is where the previous Security Context with this client gets
+         replaced. The session may also have one with another client, which
+         then stays (e.g. they use the same proxy). */
+      if (session->recipient_ctx && session->recipient_ctx != rcp_ctx &&
+          session->recipient_ctx->osc_ctx->b_2_derived &&
+          coap_binary_equal(session->recipient_ctx->recipient_id,
+                            rcp_ctx->recipient_id))
+        oscore_remove_context(session->context, session->recipient_ctx->osc_ctx);
+      coap_oscore_session_set_recipient_ctx(session, rcp_ctx);
+      session->oscore_r2 = 0;
+    }
+    coap_delete_bin_const(b_2_prev_id_context);
+    b_2_prev_id_context = NULL;
+    b_2_updated_ctx = NULL;
+  }
   if (coap_request && rcp_ctx->initial_state == 0 &&
       session->context->oscore_update_seq_num_cb != NULL) {
     /* notify custom credential storage */
@@ -1953,6 +2023,7 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
     coap_binary_t *kc =
         coap_new_binary(sizeof(session->oscore_r2) + cose->kid_context.length);
     coap_bin_const_t oscore_r2;
+    uint64_t r2;
 
     if (kc == NULL) {
       if (!coap_request)
@@ -1962,13 +2033,37 @@ coap_oscore_decrypt_pdu_ext(coap_session_t *session,
       goto error;
     }
 
-    if (!coap_prng_lkd(&session->oscore_r2, sizeof(session->oscore_r2))) {
+    if (!coap_prng_lkd(&r2, sizeof(r2))) {
       coap_log_warn("OSCORE: No random data for R2\n");
       /* R2 is not set, so that the next request is handled as step 2 */
-      session->oscore_r2 = 0;
       coap_delete_binary(kc);
       goto error;
     }
+    if (session->oscore_r2 != 0) {
+      /* Only the last R2 is kept, so the Security Context of the one before
+         is not going to be used, whichever client it was for */
+      oscore_ctx_t *old_ctx = session->context->p_osc_ctx;
+
+      while (old_ctx &&
+             (old_ctx == osc_ctx || !old_ctx->b_2_derived ||
+              !old_ctx->id_context ||
+              old_ctx->id_context->length < sizeof(session->oscore_r2) ||
+              memcmp(old_ctx->id_context->s, &session->oscore_r2,
+                     sizeof(session->oscore_r2)) != 0)) {
+        old_ctx = old_ctx->next != session->context->p_osc_ctx ?
+                  old_ctx->next : NULL;
+      }
+      if (old_ctx) {
+        if (session->recipient_ctx == old_ctx->recipient_chain)
+          coap_oscore_session_set_recipient_ctx(session, rcp_ctx);
+        oscore_remove_context(session->context, old_ctx);
+      }
+    }
+    /* An existing Security Context is used until step 4 has been verified */
+    if (session->recipient_ctx == NULL)
+      coap_oscore_session_set_recipient_ctx(session, rcp_ctx);
+    b_2_new_ctx = NULL;
+    session->oscore_r2 = r2;
     memcpy(kc->s, &session->oscore_r2, sizeof(session->oscore_r2));
     memcpy(&kc->s[sizeof(session->oscore_r2)],
            cose->kid_context.s,
@@ -2274,12 +2369,19 @@ error:
   if (!no_replay)
     coap_send_ack_lkd(session, pdu);
 error_no_ack:
+  /* To be done first, as the association can be the last user of the context */
+  if (b_2_updated_ctx)
+    oscore_update_ctx(b_2_updated_ctx, b_2_prev_id_context);
+  if (!verified)
+    session->b_2_step = b_2_prev_step;
   if (decrypt_request_association) {
     oscore_delete_association(session, decrypt_request_association);
     decrypt_request_association = NULL;
   }
   if (association && association->is_observe == 0)
     oscore_delete_association(session, association);
+  if (b_2_new_ctx)
+    oscore_remove_context(session->context, b_2_new_ctx);
   coap_delete_pdu_lkd(decrypt_pdu);
   coap_delete_pdu_lkd(plain_pdu);
   return NULL;
