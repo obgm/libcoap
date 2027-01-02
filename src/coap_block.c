@@ -3755,7 +3755,8 @@ coap_handle_request_put_block(coap_context_t *context,
   }
 
   if (block.num == 0 && !rtag_opt && lg_srcv->rec_blocks.used &&
-      check_if_received_block(&lg_srcv->rec_blocks, 0)) {
+      check_if_received_block(&lg_srcv->rec_blocks, 0) &&
+      (!COAP_PROTO_NOT_RELIABLE(session->proto) || lg_srcv->mid0 != pdu->mid)) {
     /*
      * A client that starts a new Block1 body at block 0 without a
      * Request-Tag (RFC 9175) has restarted the transfer.  A retransmission of
@@ -3772,6 +3773,8 @@ coap_handle_request_put_block(coap_context_t *context,
     lg_srcv->total_len_set = 0;
     lg_srcv->no_more_seen = 0;
   }
+  if (block.num == 0)
+    lg_srcv->mid0 = pdu->mid;
 
 #if COAP_Q_BLOCK_SUPPORT
   if (block_option == COAP_OPTION_Q_BLOCK1) {
