@@ -210,6 +210,7 @@ struct coap_lg_crcv_t {
   uint8_t etag[8];       /**< ETag for block checking */
   uint16_t content_format; /**< Content format for the set of blocks */
   uint8_t last_type;     /**< Last request type (CON/NON) */
+  uint16_t mid0;         /**< Message ID that carried block 0 */
   uint8_t initial;       /**< If set, has not been used yet */
   uint8_t restart_observe; /**< Keep Observe when a restart response has no Observe */
   uint16_t block_option; /**< Block option in use */
