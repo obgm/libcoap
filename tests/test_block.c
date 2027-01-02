@@ -1858,6 +1858,38 @@ t_block_build_body_total_change(void) {
   coap_delete_binary(body);
 }
 
+/* Re-assembling a body from small blocks with no usable total must
+ * grow geometrically: the allocation stays within twice the data
+ * received, the data is intact, and the spare capacity is zeroed */
+static void
+t_block_build_body_geometric_growth(void) {
+  uint8_t block[16];
+  coap_binary_t *body = NULL;
+  size_t offset;
+  size_t i;
+
+  memset(block, 'B', sizeof(block));
+  for (offset = 0; offset < 4096; offset += sizeof(block)) {
+    /* total only ever covers the data received so far */
+    body = coap_block_build_body(body, sizeof(block), block, offset,
+                                 offset + sizeof(block));
+    ReturnIf_CU_ASSERT_PTR_NOT_NULL(body);
+  }
+  CU_ASSERT(body->length >= 4096);
+  CU_ASSERT(body->length < 8192);
+  for (i = 0; i < 4096; i++) {
+    if (body->s[i] != 'B')
+      break;
+  }
+  CU_ASSERT(i == 4096);
+  for (i = 4096; i < body->length; i++) {
+    if (body->s[i] != 0)
+      break;
+  }
+  CU_ASSERT(i == body->length);
+  coap_delete_binary(body);
+}
+
 static void
 check_block2_timeout(coap_tick_t deadline, coap_tick_t now,
                      coap_tick_t remaining) {
@@ -2370,6 +2402,7 @@ t_init_block_tests(void) {
   BLOCK_TEST(suite, t_block_qblock_missing_wrap);
 #endif /* COAP_Q_BLOCK_SUPPORT */
   BLOCK_TEST(suite, t_block_build_body_total_change);
+  BLOCK_TEST(suite, t_block_build_body_geometric_growth);
   BLOCK_TEST(suite, t_block2_deadline_after_wrap);
   BLOCK_TEST(suite, t_block2_deadline_before_wrap);
   BLOCK_TEST(suite, t_block2_last_used_at_wrap);
