@@ -15,7 +15,6 @@ on:
 env:
   PLATFORM: posix
   TESTS: yes
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   OPENHITLS_REPO: https://gitcode.com/openHiTLS/openhitls.git
   # Pinned until the next openHiTLS release
   OPENHITLS_REF: 2d524d8e0f9c392a4bc3c244f976a69f9f6bb64a
@@ -31,7 +30,7 @@ jobs:
     needs: pre-commit
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: cache openHiTLS
         id: cache_openhitls
         uses: actions/cache@v6
@@ -113,8 +112,8 @@ jobs:
   pre-commit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: 3.x
       - uses: pre-commit/action@v3.0.1
@@ -136,7 +135,7 @@ jobs:
     needs: pre-commit
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: setup
         run: |
           sudo apt-get update && sudo apt-get install -y libcunit1-dev libtool libtool-bin exuberant-ctags clang-tools
@@ -154,7 +153,7 @@ jobs:
         CC: ["gcc", "clang"]
         TLS: ["no", "openssl", "gnutls", "mbedtls", "wolfssl", "openhitls"]
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: setup
         run: |
           sudo apt-get update && sudo apt-get install -y libcunit1-dev libmbedtls-dev libgnutls28-dev libwolfssl-dev libtool libtool-bin exuberant-ctags
@@ -176,13 +175,13 @@ jobs:
         run: |
           mkdir build-${{matrix.TLS}}-${{matrix.CC}}
           cd build-${{matrix.TLS}}-${{matrix.CC}}
-          $GITHUB_WORKSPACE/configure --disable-silent-rules --disable-documentation --enable-examples --enable-tests --disable-dtls --enable-sanitizer CC=${{matrix.CC}}
+          $GITHUB_WORKSPACE/configure --disable-silent-rules --disable-documentation --disable-shared --enable-examples --enable-tests --enable-sanitizer CC=${{matrix.CC}} --disable-dtls
       - name: configure TLS
         if: matrix.TLS != 'no'
         run: |
           mkdir build-${{matrix.TLS}}-${{matrix.CC}}
           cd build-${{matrix.TLS}}-${{matrix.CC}}
-          "$GITHUB_WORKSPACE/configure" --disable-silent-rules --disable-documentation --enable-examples --enable-tests --with-${{matrix.TLS}} --enable-sanitizer CC=${{matrix.CC}}
+          $GITHUB_WORKSPACE/configure --disable-silent-rules --disable-documentation --disable-shared --enable-examples --enable-tests --enable-sanitizer CC=${{matrix.CC}} --with-${{matrix.TLS}}
       - name: compile
         run: |
           cd build-${{matrix.TLS}}-${{matrix.CC}}
@@ -192,10 +191,48 @@ jobs:
           cd build-${{matrix.TLS}}-${{matrix.CC}}
           tests/testdriver
           examples/coap-server -? 2>&1 | head -10
-      - name: test TLS
+      - uses: actions/upload-artifact@v7
         if: matrix.TLS != 'no' && matrix.CC == 'gcc'
+        with:
+          name: build-linux-${{matrix.TLS}}-examples
+          path: build-${{matrix.TLS}}-${{matrix.CC}}/examples/coap-*e*-${{matrix.TLS}}
+
+  tls-backend-testcases:
+    needs: build-linux
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        CLIENT: ["openssl", "gnutls", "mbedtls", "wolfssl", "openhitls"]
+        SERVER: ["openssl", "gnutls", "mbedtls", "wolfssl", "openhitls"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: build-linux-${{matrix.CLIENT}}-examples
+          path: examples
+      - uses: actions/download-artifact@v8
+        with:
+          name: build-linux-${{matrix.SERVER}}-examples
+          path: examples
+      - name: setup
         run: |
-          examples/tls_backend_testcases.sh -s build-${{matrix.TLS}}-${{matrix.CC}}/examples/coap-server -c build-${{matrix.TLS}}-${{matrix.CC}}/examples/coap-client -I -F -p 5689
+          sudo apt-get update && sudo apt-get install -y libasan8 libmbedtls21 libwolfssl44
+          chmod +x examples/coap-client-${{matrix.CLIENT}} examples/coap-server-${{matrix.SERVER}}
+      - name: cache openHiTLS
+        if: matrix.CLIENT == 'openhitls' || matrix.SERVER == 'openhitls'
+        id: cache_openhitls
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/openhitls-prefix
+          key: openhitls-${{ runner.os }}-${{ runner.arch }}-${{ env.OPENHITLS_REF }}-full
+      - name: install openHiTLS
+        if: matrix.CLIENT == 'openhitls' || matrix.SERVER == 'openhitls'
+        run: |
+          sudo cp -a "$RUNNER_TEMP/openhitls-prefix/." /usr/local/
+          sudo ldconfig
+      - name: test TLS
+        run: |
+          examples/tls_backend_testcases.sh -s examples/coap-server-${{matrix.SERVER}} -c examples/coap-client-${{matrix.CLIENT}} -I -F -p 5689
 
   build-linux2:
     needs: do-caches
@@ -206,7 +243,7 @@ jobs:
         TLS: ["mbedtls", "openhitls"]
         OSCORE_ONLY: ["yes", "no"]
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: setup
         run: |
           sudo apt-get update && sudo apt-get install -y libcunit1-dev libmbedtls-dev libgnutls28-dev libwolfssl-dev libtool libtool-bin exuberant-ctags
@@ -254,7 +291,7 @@ jobs:
         EPOLL: ["Epoll", "Sockets"]
         ASSERT: ["NoAsserts", "Asserts"]
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: setup
         run: |
           sudo apt-get update && sudo apt-get install -y libtool libtool-bin
@@ -271,7 +308,7 @@ jobs:
         CC: ["gcc"]
         TLS: ["no", "openssl", "mbedtls", "gnutls"]
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: setup
         run: |
           sudo dpkg --add-architecture i386
@@ -282,13 +319,13 @@ jobs:
         run: |
           mkdir build-${{matrix.TLS}}-${{matrix.CC}}
           cd build-${{matrix.TLS}}-${{matrix.CC}}
-          $GITHUB_WORKSPACE/configure --disable-silent-rules --disable-documentation --enable-examples --enable-tests --disable-dtls --enable-sanitizer CC=${{matrix.CC}} --build=i386 CFLAGS="-DCOAP_FORCE_TICKS_TO_UINT"
+          $GITHUB_WORKSPACE/configure --disable-silent-rules --disable-documentation --disable-shared --enable-examples --enable-tests --enable-sanitizer --build=i386 CC=${{matrix.CC}} CFLAGS="-DCOAP_FORCE_TICKS_TO_UINT" --disable-dtls
       - name: configure TLS
         if: matrix.TLS != 'no'
         run: |
           mkdir build-${{matrix.TLS}}-${{matrix.CC}}
           cd build-${{matrix.TLS}}-${{matrix.CC}}
-          "$GITHUB_WORKSPACE/configure" --disable-silent-rules --disable-documentation --enable-examples --enable-tests --with-${{matrix.TLS}} --enable-sanitizer CC=${{matrix.CC}} --build=i386 CFLAGS="-DCOAP_FORCE_TICKS_TO_UINT"
+          $GITHUB_WORKSPACE/configure --disable-silent-rules --disable-documentation --disable-shared --enable-examples --enable-tests --enable-sanitizer --build=i386 CC=${{matrix.CC}} CFLAGS="-DCOAP_FORCE_TICKS_TO_UINT" --with-${{matrix.TLS}}
       - name: compile
         run: |
           cd build-${{matrix.TLS}}-${{matrix.CC}}
@@ -298,31 +335,37 @@ jobs:
           cd build-${{matrix.TLS}}-${{matrix.CC}}
           tests/testdriver
           examples/coap-server -? 2>&1 | head -10
-      - name: test TLS
+      - uses: actions/upload-artifact@v7
         if: matrix.TLS != 'no' && matrix.CC == 'gcc'
-        run: |
-          examples/tls_backend_testcases.sh -s build-${{matrix.TLS}}-${{matrix.CC}}/examples/coap-server -c build-${{matrix.TLS}}-${{matrix.CC}}/examples/coap-client -I -F -p 5689
-
-  tinydtls-build:
-    needs: pre-commit
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
         with:
-          submodules: recursive
+          name: build-linux-32-${{matrix.TLS}}-examples
+          path: build-${{matrix.TLS}}-${{matrix.CC}}/examples/coap-*e*-${{matrix.TLS}}-32
+
+  tls-backend-testcases-32:
+    needs: build-linux-32
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        CLIENT: ["openssl", "mbedtls", "gnutls"]
+        SERVER: ["openssl", "mbedtls", "gnutls"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: build-linux-32-${{matrix.CLIENT}}-examples
+          path: examples
+      - uses: actions/download-artifact@v8
+        with:
+          name: build-linux-32-${{matrix.SERVER}}-examples
+          path: examples
       - name: setup
         run: |
-          sudo apt-get update && sudo apt-get install -y libcunit1-dev libtool libtool-bin exuberant-ctags
-          ./autogen.sh
-      - name: configure
+          sudo dpkg --add-architecture i386
+          sudo apt-get update && sudo apt-get install -y libasan8:i386 libgnutls30:i386 libmbedtls21:i386 libssl3:i386 libubsan1:i386
+          chmod +x examples/coap-client-${{matrix.CLIENT}}-32 examples/coap-server-${{matrix.SERVER}}-32
+      - name: test TLS
         run: |
-          $GITHUB_WORKSPACE/configure --disable-silent-rules --disable-documentation --enable-examples --enable-tests --with-tinydtls --enable-sanitizer
-      - name: compile
-        run: |
-          make EXTRA_CFLAGS=-Werror && make check EXTRA_CFLAGS=-Werror
-      - name: test
-        run: |
-          LD_LIBRARY_PATH=ext/tinydtls tests/testdriver
+          examples/tls_backend_testcases.sh -s examples/coap-server-${{matrix.SERVER}}-32 -c examples/coap-client-${{matrix.CLIENT}}-32 -I -F -p 5689
 
   cmake-build:
     needs: do-caches
@@ -331,7 +374,7 @@ jobs:
       matrix:
         TLS: ["no", "openssl", "gnutls", "mbedtls", "wolfssl", "tinydtls", "openhitls"]
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
       - name: setup
@@ -382,7 +425,7 @@ jobs:
         TLS: ["mbedtls", "openhitls"]
         OSCORE_ONLY: ["yes", "no"]
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
       - name: setup
@@ -426,7 +469,7 @@ jobs:
     runs-on: macos-latest
 
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
     - name: macOS CMake setup
       run: |
         cmake -E make_directory build_test
@@ -444,7 +487,7 @@ jobs:
     runs-on: macos-latest
 
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
     - name: install macOS software
       run: |
         brew trust aws/tap
@@ -460,7 +503,7 @@ jobs:
       matrix:
         OS: ["contiki", "lwip", "riot", "zephyr"]
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: setup
         run: |
           sudo apt-get update && sudo apt-get install -y libc6-dev-i386 lib32stdc++-13-dev
@@ -516,7 +559,7 @@ jobs:
     runs-on: windows-latest
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Add MSBuild to PATH
         uses: microsoft/setup-msbuild@v3
@@ -533,7 +576,7 @@ jobs:
     needs: pre-commit
     runs-on: windows-latest
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
 
     - name: Install OpenSSL on Windows (choco)
       run: call .\scripts\msinstallopenssl.cmd
@@ -561,7 +604,7 @@ jobs:
       run:
         shell: msys2 {0}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Environment Setup
         shell: bash
         run: |
@@ -592,7 +635,7 @@ jobs:
     needs: pre-commit
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
       - name: setup
@@ -610,7 +653,7 @@ jobs:
     needs: pre-commit
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
       - name: setup
@@ -636,7 +679,7 @@ jobs:
     needs: do-caches
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
       - name: setup
@@ -667,10 +710,10 @@ jobs:
       matrix:
         BUILD: ["contiki", "lwip", "riot", "zephyr", "autogen", "cmake"]
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: setup other
         if: matrix.BUILD == 'contiki' || matrix.BUILD == 'lwip' || matrix.BUILD == 'riot' || matrix.BUILD == 'zephyr'
         run: |
