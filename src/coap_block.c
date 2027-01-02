@@ -3759,10 +3759,13 @@ coap_handle_request_put_block(coap_context_t *context,
       (!COAP_PROTO_NOT_RELIABLE(session->proto) || lg_srcv->mid0 != pdu->mid)) {
     /*
      * A client that starts a new Block1 body at block 0 without a
-     * Request-Tag (RFC 9175) has restarted the transfer.  A retransmission of
-     * the same request is answered from the message cache before it gets
-     * here, so the blocks held so far belong to an abandoned body: drop them
-     * instead of splicing the two bodies together.
+     * Request-Tag (RFC 9175) has restarted the transfer, so the blocks held
+     * so far belong to an abandoned body: drop them instead of splicing the
+     * two bodies together.  On an unreliable transport a copy of the original
+     * block 0 can still arrive late, after later blocks, so only a block 0
+     * with a different Message ID than the one that started the body counts
+     * as a restart.  A reliable transport has no such copies, so there every
+     * repeated block 0 is a restart.
      */
     coap_log_debug("block: Restart at block 0, dropping %" PRIu32
                    " stale range(s)\n", lg_srcv->rec_blocks.used);
