@@ -4813,6 +4813,9 @@ coap_handle_response_get_block(coap_context_t *context,
           coap_log_debug("block: Oversized packet - reduced to %"PRIu32" from %" PRIuS "\n",
                          block.chunk_size, length);
           length = block.chunk_size;
+          /* Drop the excess so that coap_get_data_large() does not report
+             more data than the body that the block is part of */
+          rcvd->used_size = (size_t)(rcvd->data - rcvd->token) + length;
         }
         if (block.m && length != block.chunk_size) {
           coap_log_warn("block: Undersized packet - expected %"PRIu32", got %" PRIuS "\n",

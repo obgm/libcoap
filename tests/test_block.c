@@ -2126,6 +2126,99 @@ t_block1_missing_block_timeout(void) {
 }
 #endif /* COAP_SERVER_SUPPORT */
 
+static struct {
+  size_t size;
+  size_t total;
+  unsigned int calls;
+} t_block2_oversize;
+
+static coap_response_t
+t_block2_oversize_handler(coap_session_t *session COAP_UNUSED,
+                          const coap_pdu_t *sent COAP_UNUSED,
+                          const coap_pdu_t *rcvd,
+                          const coap_mid_t mid COAP_UNUSED) {
+  const uint8_t *data;
+  size_t offset;
+
+  if (coap_get_data_large(rcvd, &t_block2_oversize.size, &data, &offset,
+                          &t_block2_oversize.total)) {
+    t_block2_oversize.calls++;
+  }
+  return COAP_RESPONSE_OK;
+}
+
+/*
+ * RFC7959 limits the payload of a Block2 to the block size it announces.
+ * Any excess is ignored, so the PDU given to the application must not report
+ * more data than the body that the block is part of -
+ * coap_proxy_forward_response() sizes its copy of the body from that total.
+ * M is left clear so that no further block is asked for, as the test has no
+ * server to take it.
+ */
+static void
+t_block2_oversize_payload(void) {
+  coap_context_t *l_ctx = coap_new_context(NULL);
+  coap_session_t *l_session;
+  coap_address_t addr;
+  coap_pdu_t *pdu;
+  coap_pdu_t *rsp;
+  uint8_t token = 0x5a;
+  uint8_t buf[4];
+  uint8_t payload[1024];
+
+  ReturnIf_CU_ASSERT_PTR_NOT_NULL(l_ctx);
+  memset(payload, 'B', sizeof(payload));
+  memset(&t_block2_oversize, 0, sizeof(t_block2_oversize));
+  /* COAP_BLOCK_SINGLE_BODY not set, so each block is given to the app */
+  coap_context_set_block_mode(l_ctx, COAP_BLOCK_USE_LIBCOAP);
+  coap_register_response_handler(l_ctx, t_block2_oversize_handler);
+  coap_address_init(&addr);
+  addr.size = sizeof(struct sockaddr_in6);
+  addr.addr.sin6.sin6_family = AF_INET6;
+  addr.addr.sin6.sin6_addr = in6addr_loopback;
+  addr.addr.sin6.sin6_port = htons(20019);
+  l_session = coap_new_client_session(l_ctx, NULL, &addr, COAP_PROTO_UDP);
+  CU_ASSERT_PTR_NOT_NULL(l_session);
+  if (!l_session)
+    goto done;
+  pdu = coap_pdu_init(COAP_MESSAGE_NON, COAP_REQUEST_CODE_GET,
+                      coap_new_message_id(l_session),
+                      coap_session_max_pdu_size(l_session));
+  CU_ASSERT_PTR_NOT_NULL(pdu);
+  if (!pdu)
+    goto done;
+  coap_add_token(pdu, 1, &token);
+  coap_add_option(pdu, COAP_OPTION_URI_PATH, 1, (const uint8_t *)"z");
+  CU_ASSERT(coap_send(l_session, pdu) != COAP_INVALID_MID);
+  CU_ASSERT_PTR_NOT_NULL(l_session->lg_crcv);
+  if (!l_session->lg_crcv)
+    goto done;
+
+  /* 2.05 with Block2 num 0, SZX 0 (16 bytes) but 1024 bytes of data */
+  rsp = coap_pdu_init(COAP_MESSAGE_NON, COAP_RESPONSE_CODE(205), 0, 1400);
+  CU_ASSERT_PTR_NOT_NULL(rsp);
+  if (!rsp)
+    goto done;
+  coap_add_token(rsp, l_session->lg_crcv->sent_pdu->actual_token.length,
+                 l_session->lg_crcv->sent_pdu->actual_token.s);
+  coap_add_option(rsp, COAP_OPTION_BLOCK2,
+                  coap_encode_var_safe(buf, sizeof(buf),
+                                       (0 << 4) | (0 << 3) | 0), buf);
+  coap_add_data(rsp, sizeof(payload), payload);
+
+  coap_lock_lock(goto done);
+  coap_dispatch(l_ctx, l_session, rsp);
+  coap_lock_unlock();
+  coap_delete_pdu(rsp);
+
+  CU_ASSERT_EQUAL(t_block2_oversize.calls, 1);
+  CU_ASSERT_EQUAL(t_block2_oversize.size, 16);
+  CU_ASSERT_EQUAL(t_block2_oversize.total, 16);
+  CU_ASSERT(t_block2_oversize.size <= t_block2_oversize.total);
+done:
+  coap_free_context(l_ctx);
+}
+
 static void
 check_lg_xmit_timeout(int all_sent, coap_tick_t deadline, coap_tick_t now,
                       coap_tick_t remaining) {
@@ -2376,6 +2469,7 @@ t_init_block_tests(void) {
   BLOCK_TEST(suite, t_block2_updated_after_io_sample);
   BLOCK_TEST(suite, t_block_lg_xmit_all_sent_wrap);
   BLOCK_TEST(suite, t_block_lg_xmit_partial_wrap);
+  BLOCK_TEST(suite, t_block2_oversize_payload);
 #if COAP_SERVER_SUPPORT
   BLOCK_TEST(suite, t_block1_deadline_at_wrap);
   BLOCK_TEST(suite, t_block1_last_used_at_wrap);
